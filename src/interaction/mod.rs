@@ -2,6 +2,8 @@
 
 mod context;
 mod keyboard;
+mod pointer;
 
-pub(crate) use context::InteractionContext;
+pub(crate) use context::{InteractionContext, Scope};
 pub(crate) use keyboard::{KeyboardInput, route_key};
+pub(crate) use pointer::{WheelTarget, route_wheel};

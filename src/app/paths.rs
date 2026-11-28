@@ -14,10 +14,10 @@ pub(crate) struct AppPaths {
     #[cfg_attr(not(test), expect(dead_code, reason = "缓存功能接入时使用"))]
     pub(crate) cache_dir: Option<PathBuf>,
     /// 本地日志目录。优先使用系统状态目录。
-    #[cfg_attr(not(test), expect(dead_code, reason = "日志功能接入时使用"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "文件日志输出端接入时使用"))]
     pub(crate) log_dir: Option<PathBuf>,
-    /// 当前目录无效时使用的 Shell 启动位置。
-    home_dir: Option<PathBuf>,
+    /// 应用启动时解析并复用的 Shell 工作目录。
+    working_directory: Option<PathBuf>,
 }
 
 impl AppPaths {
@@ -40,16 +40,16 @@ impl AppPaths {
                 }
             }),
             log_dir: log_dir.map(|root| root.join("moe").join("logs")),
-            home_dir: dirs::home_dir(),
+            working_directory: env::current_dir()
+                .ok()
+                .filter(|path| path.is_dir())
+                .or_else(dirs::home_dir),
         }
     }
 
     /// 优先使用调用者当前目录，再尝试用户主目录。
     pub(crate) fn working_directory(&self) -> Option<PathBuf> {
-        env::current_dir()
-            .ok()
-            .filter(|path| path.is_dir())
-            .or_else(|| self.home_dir.clone())
+        self.working_directory.clone()
     }
 }
 

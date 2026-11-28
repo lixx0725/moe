@@ -47,6 +47,42 @@ pub(crate) enum LaunchError {
     },
 }
 
+impl LaunchError {
+    /// 用作日志摘要，保留参数编码失败的位置。
+    pub(crate) fn summary(&self) -> String {
+        match self {
+            Self::Default(_) => "Could not select a default Shell".into(),
+            Self::Selection { .. } => "Could not use the requested Shell".into(),
+            Self::ProgramEncoding(_) => "The Shell path is not valid UTF-8".into(),
+            Self::ArgumentEncoding { position, .. } => {
+                format!("Shell argument {position} is not valid UTF-8")
+            }
+            Self::Start { .. } => "Could not start the Shell".into(),
+        }
+    }
+
+    /// 失败涉及的已知程序路径。
+    pub(crate) fn program(&self) -> Option<&Path> {
+        match self {
+            Self::Default(_) => None,
+            Self::ProgramEncoding(program)
+            | Self::Selection { program, .. }
+            | Self::ArgumentEncoding { program, .. }
+            | Self::Start { program, .. } => Some(program),
+        }
+    }
+
+    /// 返回原始 I/O 错误，供日志提取系统错误码和原因链。
+    pub(crate) fn io_cause(&self) -> Option<&io::Error> {
+        match self {
+            Self::Default(source) | Self::Selection { source, .. } | Self::Start { source, .. } => {
+                Some(source)
+            }
+            Self::ProgramEncoding(_) | Self::ArgumentEncoding { .. } => None,
+        }
+    }
+}
+
 /// 一次未持久化的 Shell 启动，供 CLI 和后续窗口入口共用。
 #[derive(Debug)]
 pub(crate) struct Launch {

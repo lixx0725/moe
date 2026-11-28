@@ -32,6 +32,7 @@ fn help_describes_shell_selection_without_a_display() {
         assert!(output.status.success(), "{output:?}");
         let help = String::from_utf8(output.stdout).expect("帮助输出为 UTF-8");
         assert!(help.contains("--shell"), "{help}");
+        assert!(help.contains("--log-level"), "{help}");
     }
 }
 
@@ -56,7 +57,30 @@ fn missing_explicit_shell_reports_its_path_without_falling_back() {
         .output()
         .expect("运行带无效 Shell 路径的 moe");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
     let error = String::from_utf8(output.stderr).expect("诊断输出为 UTF-8");
-    assert!(error.contains("cannot use shell"), "{error}");
+    assert!(
+        error.contains("ERROR  [Session 1] shell.launch.failed · "),
+        "{error}"
+    );
     assert!(error.contains("missing-moe-shell.exe"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+}
+
+#[test]
+fn explicit_log_level_shows_app_lifecycle_on_stderr() {
+    let directory = tempfile::tempdir().expect("创建空的 Shell 查找目录");
+    let output = moe()
+        .args(["--log-level", "info", "--shell"])
+        .arg(directory.path().join("missing-moe-shell.exe"))
+        .output()
+        .expect("运行带日志参数的 moe");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = String::from_utf8(output.stderr).expect("诊断输出为 UTF-8");
+    let lines: Vec<_> = error.lines().collect();
+    assert_eq!(lines.len(), 3, "{error}");
+    assert!(lines[0].contains("INFO   [App] app.started"), "{error}");
+    assert!(lines[1].contains("shell.launch.failed"), "{error}");
+    assert!(lines[2].contains("INFO   [App] app.exited"), "{error}");
 }

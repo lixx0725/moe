@@ -5,6 +5,7 @@
 mod app;
 mod cli;
 mod interaction;
+mod logging;
 mod platform;
 mod session;
 mod shell;

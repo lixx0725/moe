@@ -2,5 +2,6 @@
 
 mod terminal;
 mod window;
+mod workspace;
 
 pub(crate) use window::run;

@@ -17,9 +17,10 @@ impl TerminalView {
     fn capture(&mut self, bounds: Bounds<Pixels>, scale: f32) -> Vec<CellRun> {
         let aligned = |value: Pixels| px((f32::from(value) * scale).round() / scale);
         self.origin = point(aligned(bounds.origin.x), aligned(bounds.origin.y));
+        self.pointer.bounds = bounds;
         let columns = ((bounds.size.width / self.cell.width).floor() as u16).clamp(2, 1024);
         let rows = ((bounds.size.height / self.cell.height).floor() as u16).clamp(1, 512);
-        self.workspace.session_mut().fit(WindowSize {
+        self.session.fit(WindowSize {
             num_cols: columns,
             num_lines: rows,
             cell_width: (f32::from(self.cell.width) * scale).round().clamp(1., 63.) as u16,
@@ -27,10 +28,12 @@ impl TerminalView {
                 .round()
                 .clamp(1., 127.) as u16,
         });
-        let (cursor, runs) = self.workspace.session().read_screen(|term| {
+        let (cursor, runs) = self.session.read_screen(|term| {
             let content = term.renderable_content();
             let cursor = content.cursor;
-            let cursor = usize::try_from(cursor.point.line.0)
+            // 历史行以负数编号。将显示偏移加回网格坐标，得到视口从零开始的行。
+            let offset = content.display_offset as i32;
+            let cursor = usize::try_from(cursor.point.line.0 + offset)
                 .ok()
                 .filter(|row| *row < usize::from(rows))
                 .map(|row| Caret {
@@ -42,7 +45,7 @@ impl TerminalView {
 
             let mut runs: Vec<CellRun> = Vec::new();
             for entry in content.display_iter {
-                let Ok(row) = usize::try_from(entry.point.line.0) else {
+                let Ok(row) = usize::try_from(entry.point.line.0 + offset) else {
                     continue;
                 };
                 let column = entry.point.column.0;
@@ -156,8 +159,7 @@ impl Render for TerminalView {
         let cell = self.cell;
         let font = self.font.clone();
         let background = display_color(palette::background());
-        div()
-            .id("terminal")
+        Self::bind_pointer(div().id("terminal"), cx)
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
@@ -173,11 +175,13 @@ impl Render for TerminalView {
                         })
                     },
                     move |bounds, (runs, origin, cursor, marked), window, cx| {
-                        window.handle_input(
-                            &focus,
-                            ElementInputHandler::new(bounds, typing.clone()),
-                            cx,
-                        );
+                        if focus.is_focused(window) {
+                            window.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, typing.clone()),
+                                cx,
+                            );
+                        }
                         let at = |row, column| {
                             origin + point(cell.width * column as f32, cell.height * row as f32)
                         };

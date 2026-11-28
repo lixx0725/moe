@@ -1,10 +1,12 @@
 //! 维护终端网格、协议输入和调色板。
 
 pub(crate) mod input;
+pub(crate) mod mouse;
 pub(crate) mod palette;
 
 use alacritty_terminal::{
     event::{EventListener, WindowSize},
+    grid::Scroll,
     sync::FairMutex,
     term::{Config, Term, test::TermSize},
 };
@@ -32,6 +34,11 @@ impl<L: EventListener> Screen<L> {
     /// 从网格读取数据，闭包返回后释放锁。
     pub(crate) fn read<R>(&self, read: impl FnOnce(&Term<L>) -> R) -> R {
         read(&self.inner.lock())
+    }
+
+    /// 移动当前会话的历史视口。
+    pub(crate) fn scroll(&self, lines: i32) {
+        self.inner.lock().scroll_display(Scroll::Delta(lines));
     }
 
     /// 保持尺寸入队和网格更新的顺序。

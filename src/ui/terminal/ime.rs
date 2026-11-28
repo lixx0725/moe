@@ -49,7 +49,9 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.unmark_text(window, cx);
-        self.workspace.session().write(text.as_bytes().to_vec());
+        if self.focus.is_focused(window) {
+            self.session.write(text.as_bytes().to_vec());
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -57,9 +59,12 @@ impl EntityInputHandler for TerminalView {
         _: Option<Range<usize>>,
         text: &str,
         selection: Option<Range<usize>>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.focus.is_focused(window) {
+            return;
+        }
         let len = text.encode_utf16().count();
         self.marked = text.to_owned();
         self.marked_selection = selection.unwrap_or(len..len);

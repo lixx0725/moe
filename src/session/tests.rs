@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{EndReason, Session, SessionEvent, SessionUpdate};
-use crate::{app::paths::AppPaths, shell::Launch};
+use super::{EndReason, Session, SessionEvent, SessionId, SessionUpdate};
+use crate::{app::paths::AppPaths, logging::Logger, shell::Launch};
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
@@ -35,7 +35,8 @@ struct Harness {
 impl Harness {
     /// 启动测试会话。
     fn start(options: Options) -> Self {
-        let (session, events) = Session::start(options).expect("启动真实 PTY");
+        let (session, events) = Session::start(SessionId::allocate(), options, Logger::default())
+            .expect("启动真实 PTY");
         Self {
             session,
             events,
@@ -352,4 +353,35 @@ fn pty_close_while_shell_is_producing_output() {
     ));
     harness.wait_for("moe_pulse");
     harness.close();
+}
+
+#[test]
+fn pty_two_sessions_keep_input_scrolling_and_shutdown_independent() {
+    let mut first = fixture();
+    let mut second = fixture();
+    assert_ne!(first.session.id(), second.session.id());
+    first.command(command_for_shell(
+        "1..120 | ForEach-Object { Write-Output $_ }; Write-Host ('moe_' + 'first_history')",
+        r#"i=0; while [ "$i" -lt 120 ]; do echo "$i"; i=$((i + 1)); done; printf 'moe_%s\n' first_history"#,
+    ));
+    first.wait_for("moe_first_history");
+    first.session.scroll(10);
+    assert_eq!(first.session.display_offset(), 10);
+    assert_eq!(second.session.display_offset(), 0);
+
+    second.command(command_for_shell(
+        "Write-Host ('moe_' + 'second_alive')",
+        "printf 'moe_%s\\n' second_alive",
+    ));
+    second.wait_for("moe_second_alive");
+    assert!(!second.screen().contains("moe_first_history"));
+    assert_eq!(first.session.display_offset(), 10);
+
+    first.close();
+    second.command(command_for_shell(
+        "Write-Host ('moe_' + 'second_still_alive')",
+        "printf 'moe_%s\\n' second_still_alive",
+    ));
+    second.wait_for("moe_second_still_alive");
+    second.close();
 }

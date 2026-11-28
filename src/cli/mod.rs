@@ -3,6 +3,8 @@
 use clap::{Parser, error::ErrorKind};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
+use crate::logging::{Level, Logger};
+
 /// 一次命令行启动的参数。
 #[derive(Parser)]
 #[command(version, about = "Open a native terminal")]
@@ -10,6 +12,14 @@ struct Args {
     /// Shell 可以是 PATH 中的程序名，也可以是可执行文件路径。
     #[arg(long, value_name = "PROGRAM", help = "Shell executable name or path")]
     shell: Option<PathBuf>,
+    /// 控制本次运行写到 stderr 的最低日志等级。
+    #[arg(
+        long,
+        value_enum,
+        default_value = "warn",
+        help = "Minimum diagnostic log level"
+    )]
+    log_level: Level,
     /// 双横线后的每一项都按原有边界传给 Shell。
     #[arg(
         last = true,
@@ -35,12 +45,10 @@ pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             };
         }
     };
-    match crate::app::run(args.shell, args.shell_args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("moe: {error}");
-            ExitCode::FAILURE
-        }
+    if crate::app::run(args.shell, args.shell_args, Logger::new(args.log_level)) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

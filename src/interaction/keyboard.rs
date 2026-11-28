@@ -3,7 +3,7 @@
 use alacritty_terminal::term::TermMode;
 use gpui::Keystroke;
 
-use super::InteractionContext;
+use super::{InteractionContext, Scope};
 use crate::terminal::input::{self, TerminalKey};
 
 /// 终端视图可以执行的键盘操作。
@@ -20,7 +20,7 @@ pub(crate) enum KeyboardInput {
 
 /// 决定是否接收按键，其他按键继续交给原生输入路径。
 pub(crate) fn route_key(stroke: &Keystroke, context: &InteractionContext) -> Option<KeyboardInput> {
-    if !context.focused || context.composing {
+    if context.scope != Scope::Terminal || context.composing {
         return None;
     }
     let modifiers = stroke.modifiers;
@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn normalizes_cursor_keys_and_interrupt_for_the_pty() {
         let context = InteractionContext {
-            focused: true,
+            scope: Scope::Terminal,
             composing: false,
             mode: TermMode::APP_CURSOR,
         };
@@ -69,12 +69,12 @@ mod tests {
     fn focus_and_composition_own_keyboard_input() {
         let key = Keystroke::parse("enter").unwrap();
         let mut context = InteractionContext {
-            focused: false,
+            scope: Scope::Window,
             composing: false,
             mode: TermMode::empty(),
         };
         assert_eq!(route_key(&key, &context), None);
-        context.focused = true;
+        context.scope = Scope::Terminal;
         context.composing = true;
         assert_eq!(route_key(&key, &context), None);
         context.composing = false;
@@ -92,7 +92,7 @@ mod tests {
             "ctrl-shift-v"
         };
         let context = InteractionContext {
-            focused: true,
+            scope: Scope::Terminal,
             composing: false,
             mode: TermMode::BRACKETED_PASTE,
         };

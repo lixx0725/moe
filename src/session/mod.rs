@@ -1,18 +1,24 @@
 //! 连接 Shell、PTY 和终端网格，统一处理输入、协议回复和退出。
 
+mod id;
 mod lifecycle;
 mod pty;
 #[cfg(test)]
 mod tests;
 
-use crate::terminal::{Screen, palette};
+use crate::{
+    logging::{Field, Kind, Level, Logger},
+    terminal::{Screen, palette},
+};
 use alacritty_terminal::{
     event::{Event, WindowSize},
     term::{Term, TermMode},
     tty::Options,
 };
 use futures::channel::mpsc::UnboundedReceiver;
-use lifecycle::{EndReason, Lifecycle};
+pub(crate) use id::SessionId;
+pub(crate) use lifecycle::EndReason;
+use lifecycle::Lifecycle;
 pub(crate) use pty::SessionEvent;
 use pty::{PtyWorker, TerminalEvents};
 use std::io;
@@ -29,6 +35,10 @@ pub(crate) enum SessionUpdate {
 
 /// 在本地 PTY 上运行的终端会话。
 pub(crate) struct Session {
+    /// 会话创建时分配的内部编号。
+    id: SessionId,
+    /// 会话事件使用的诊断入口。
+    logger: Logger,
     /// Alacritty 驱动的终端网格。
     screen: Screen<TerminalEvents>,
     /// 已提交给 PTY 的尺寸。行列以单元格计，字宽及行高以物理像素计。
@@ -43,7 +53,11 @@ pub(crate) struct Session {
 
 impl Session {
     /// 启动默认尺寸的本地会话。
-    pub(crate) fn start(options: Options) -> io::Result<(Self, UnboundedReceiver<SessionEvent>)> {
+    pub(crate) fn start(
+        id: SessionId,
+        options: Options,
+        logger: Logger,
+    ) -> io::Result<(Self, UnboundedReceiver<SessionEvent>)> {
         let size = WindowSize {
             num_cols: 80,
             num_lines: 24,
@@ -55,6 +69,8 @@ impl Session {
         let worker = PtyWorker::start(options, size, &screen, events.clone())?;
         Ok((
             Self {
+                id,
+                logger,
                 screen,
                 size,
                 worker,
@@ -63,6 +79,26 @@ impl Session {
             },
             receiver,
         ))
+    }
+
+    /// 返回会话身份，切换页签时保持不变。
+    pub(crate) fn id(&self) -> SessionId {
+        self.id
+    }
+
+    /// 是否仍接收按键、鼠标与输入法提交。
+    pub(crate) fn is_running(&self) -> bool {
+        self.lifecycle.is_running()
+    }
+
+    /// 改变此会话本地回滚位置，增量以终端行为单位。
+    pub(crate) fn scroll(&self, lines: i32) {
+        self.screen.scroll(lines);
+    }
+
+    /// 返回历史回滚行数，用于滚轮与鼠标上报的优先级判断。
+    pub(crate) fn display_offset(&self) -> usize {
+        self.screen.read(|term| term.grid().display_offset())
     }
 
     /// 运行期间向 PTY 提交已编码的输入。
@@ -100,8 +136,27 @@ impl Session {
         {
             return;
         }
-        if self.screen.resize(next, || self.worker.resize(next)) {
+        let (level, kind, summary) = if self.screen.resize(next, || self.worker.resize(next)) {
             self.size = next;
+            (Level::Debug, Kind::SessionResized, "Resized the terminal")
+        } else {
+            (
+                Level::Warn,
+                Kind::SessionResizeFailed,
+                "The PTY could not accept the resize request",
+            )
+        };
+        if self.logger.enabled(level) {
+            self.logger.log(
+                level,
+                kind,
+                self.id.subject(),
+                summary,
+                [
+                    Field::number("columns", next.num_cols),
+                    Field::number("rows", next.num_lines),
+                ],
+            );
         }
     }
 
@@ -109,6 +164,13 @@ impl Session {
     pub(crate) fn request_close(&mut self) -> bool {
         if self.lifecycle.begin_close(EndReason::Requested) {
             self.worker.shutdown();
+            self.logger.log(
+                Level::Debug,
+                Kind::SessionClosing,
+                self.id.subject(),
+                "Closing the session",
+                [],
+            );
         }
         self.lifecycle == Lifecycle::Finished
     }
@@ -147,9 +209,42 @@ impl Session {
             }
             SessionEvent::Terminal(_) => None,
             SessionEvent::WorkerStopped { panicked } => {
-                self.lifecycle.finish(panicked).map(SessionUpdate::Finished)
+                let reason = self.lifecycle.finish(panicked)?;
+                self.report_finished(reason);
+                Some(SessionUpdate::Finished(reason))
             }
         }
+    }
+
+    /// 在工作线程释放 PTY 之后记录最终退出状态。
+    fn report_finished(&self, reason: EndReason) {
+        let (level, kind, summary, fields) = match reason {
+            EndReason::Requested => (Level::Info, Kind::SessionExited, "Session closed", vec![]),
+            EndReason::Shell(status) => {
+                let mut fields = Vec::new();
+                if let Some(status) = status {
+                    if let Some(code) = status.code() {
+                        fields.push(Field::signed("code", code));
+                    }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::process::ExitStatusExt;
+                        if let Some(signal) = status.signal() {
+                            fields.push(Field::signed("signal", signal));
+                        }
+                    }
+                }
+                (Level::Info, Kind::SessionExited, "Shell exited", fields)
+            }
+            EndReason::PtyStopped | EndReason::PtyPanicked => (
+                Level::Error,
+                Kind::SessionFailed,
+                reason.error_message().unwrap_or("PTY failed"),
+                vec![],
+            ),
+        };
+        self.logger
+            .log(level, kind, self.id.subject(), summary, fields);
     }
 }
 

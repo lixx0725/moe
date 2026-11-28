@@ -1,30 +1,30 @@
-//! 接入终端会话事件与原生输入。
+//! 接入单个终端会话的事件与原生输入。
 
 mod ime;
+mod pointer;
 mod render;
 
 use futures::{StreamExt, channel::mpsc::UnboundedReceiver};
 use gpui::{
-    Context, FocusHandle, Font, FontFeatures, KeyDownEvent, Pixels, Point, Size, Window, font, px,
-    size,
+    Context, EventEmitter, FocusHandle, Font, FontFeatures, KeyDownEvent, Pixels, Point, Size,
+    Window, font, px, size,
 };
 use std::ops::Range;
 
-use self::render::Caret;
+use self::{pointer::PointerState, render::Caret};
 use crate::{
-    interaction::{self, InteractionContext, KeyboardInput},
+    interaction::{self, InteractionContext, KeyboardInput, Scope},
     platform,
-    session::SessionEvent,
+    session::{Session, SessionEvent, SessionUpdate},
     terminal::input,
-    workspace::{Workspace, WorkspaceUpdate},
 };
 
-/// 绘制终端并接收原生输入的窗口组件。
+/// 绘制一个会话并保存属于它的原生输入状态。
 pub(super) struct TerminalView {
-    /// 原生键盘焦点。
+    /// 当前终端的原生键盘焦点。
     focus: FocusHandle,
-    /// 当前窗口的工作区及会话。
-    workspace: Workspace,
+    /// 终端网格、协议和 PTY 生命周期。
+    session: Session,
     /// 已选择的终端字体。
     font: Font,
     /// 单元格的逻辑像素尺寸。
@@ -33,6 +33,8 @@ pub(super) struct TerminalView {
     origin: Point<Pixels>,
     /// 当前帧可见的光标位置。
     cursor: Option<Caret>,
+    /// 当前滚轮累积量和鼠标上报状态。
+    pointer: PointerState,
     /// 输入法尚未确认的文本。
     marked: String,
     /// 输入法选区，使用 UTF-16 码元索引。
@@ -41,26 +43,38 @@ pub(super) struct TerminalView {
 
 const FONT_SIZE: Pixels = px(14.);
 
+impl EventEmitter<SessionUpdate> for TerminalView {}
+
 impl TerminalView {
-    /// 初始化网格度量，并订阅会话事件。
+    /// 初始化终端度量，并持续驱动本会话的事件，包括隐藏页签。
     pub(super) fn new(
-        workspace: Workspace,
+        session: Session,
         mut events: UnboundedReceiver<SessionEvent>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
         let mut font = font(platform::terminal_font());
         font.features = FontFeatures::disable_ligatures();
         let text = cx.text_system();
         let advance = text
             .advance(text.resolve_font(&font), FONT_SIZE, 'M')
             .map_or(px(8.4), |size| size.width.max(px(1.)));
+        cx.on_blur(&focus, window, |view, _, cx| {
+            view.deactivate();
+            cx.notify();
+        })
+        .detach();
+        cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.deactivate();
+                cx.notify();
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |view, cx| {
             while let Some(event) = events.next().await {
-                let result =
-                    view.update_in(cx, |view, window, cx| view.on_event(event, window, cx));
+                let result = view.update_in(cx, |view, _, cx| view.on_event(event, cx));
                 if !matches!(result, Ok(true)) {
                     break;
                 }
@@ -69,34 +83,45 @@ impl TerminalView {
         .detach();
         Self {
             focus,
-            workspace,
+            session,
             font,
             cell: size(advance, px(20.)),
             origin: Point::default(),
             cursor: None,
+            pointer: PointerState::default(),
             marked: String::new(),
             marked_selection: 0..0,
         }
     }
 
-    /// 转交原生关窗请求，等会话收尾。
-    pub(super) fn request_close(&mut self) -> bool {
-        self.workspace.request_close()
+    /// 工作区将原生焦点交给活动终端。
+    pub(super) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
-    /// 执行工作区更新，返回是否继续消费事件。
-    fn on_event(
-        &mut self,
-        event: SessionEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        match self.workspace.handle_event(event) {
-            Some(WorkspaceUpdate::Redraw) => cx.notify(),
-            Some(WorkspaceUpdate::Title(title)) => window.set_window_title(&title),
-            Some(WorkspaceUpdate::CloseWindow) => {
-                window.remove_window();
-                return false;
+    /// 页签失焦时清除临时输入，防止组合文字跨页签提交。
+    pub(super) fn deactivate(&mut self) {
+        self.marked.clear();
+        self.marked_selection = 0..0;
+        self.reset_pointer();
+    }
+
+    /// 转交关闭请求，等会话收尾。
+    pub(super) fn request_close(&mut self) -> bool {
+        self.session.request_close()
+    }
+
+    /// 网格重绘留在终端，标题和结束状态交给工作区。
+    fn on_event(&mut self, event: SessionEvent, cx: &mut Context<Self>) -> bool {
+        match self.session.handle_event(event) {
+            Some(SessionUpdate::Redraw) => cx.notify(),
+            Some(update) => {
+                let finished = matches!(update, SessionUpdate::Finished(_));
+                cx.emit(update);
+                if finished {
+                    cx.notify();
+                    return false;
+                }
             }
             None => {}
         }
@@ -106,9 +131,13 @@ impl TerminalView {
     /// 路由按键，普通文本由原生输入处理器提交。
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let context = InteractionContext {
-            focused: self.focus.is_focused(window),
+            scope: if self.focus.is_focused(window) {
+                Scope::Terminal
+            } else {
+                Scope::Window
+            },
             composing: !self.marked.is_empty(),
-            mode: self.workspace.session().mode(),
+            mode: self.session.mode(),
         };
         let bytes = match interaction::route_key(&event.keystroke, &context) {
             Some(KeyboardInput::Paste { bracketed }) => cx
@@ -119,7 +148,7 @@ impl TerminalView {
             None => None,
         };
         if let Some(bytes) = bytes {
-            self.workspace.session().write(bytes);
+            self.session.write(bytes);
             cx.stop_propagation();
         }
     }

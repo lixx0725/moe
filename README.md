@@ -1,6 +1,6 @@
 # moe
 
-moe 是使用 Rust 构建的原生终端模拟器，面向 Windows、Linux 和 macOS。打开一个窗口即可使用本机 Shell 执行命令。终端支持基本 ANSI 输出、键盘及输入法输入、粘贴、窗口尺寸同步和会话退出。
+moe 是使用 Rust 构建的原生终端模拟器，面向 Windows、Linux 和 macOS。在一个窗口内可以打开多个页签，每个页签运行独立的本机 Shell。终端支持基本 ANSI 输出、键盘及输入法输入、粘贴、窗口尺寸同步和会话退出。
 
 终端使用平台等宽字体。Windows 使用 Consolas，macOS 使用 Menlo，Linux 使用 DejaVu Sans Mono。
 
@@ -12,7 +12,7 @@ moe 是使用 Rust 构建的原生终端模拟器，面向 Windows、Linux 和 m
 cargo run --locked
 ```
 
-使用 `cargo build --locked` 构建后，可直接运行 `target/debug/moe`。Windows 的可执行文件为 `target\debug\moe.exe`。Shell 从当前目录启动。执行 `exit` 或关闭窗口会结束会话。使用 `moe --version` 可在无图形环境下查询版本。
+使用 `cargo build --locked` 构建后，可直接运行 `target/debug/moe`。Windows 的可执行文件为 `target\debug\moe.exe`。Shell 从当前目录启动。执行 `exit` 会结束当前会话。关闭窗口会回收该窗口的所有会话。使用 `moe --version` 可在无图形环境下查询版本。
 
 | 平台 | 构建依赖 | 默认 Shell |
 | --- | --- | --- |
@@ -44,6 +44,14 @@ moe --shell /bin/bash
 ```
 
 构建后尚未把可执行文件加入 PATH 时，可以使用 `cargo run --locked -- --shell <程序>`。用 `moe --help` 查看参数。显式选择启动失败时，错误提示包含程序和原因。
+
+## 使用页签
+
+点击 `+` 打开本机默认 Shell，起始目录沿用启动 Moe 时的目录。命令行指定的 Shell 和参数用在首个页签。点击页签即可切换，后台命令继续运行。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
+
+## 查看诊断日志
+
+从控制台运行 `moe --log-level debug`，可在 stderr 查看会话启动、页签切换和终端尺寸等事件。可用级别为 `trace`、`debug`、`info`、`warn` 和 `error`，默认是 `warn`。
 
 ## 开发和验证
 
