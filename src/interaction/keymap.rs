@@ -20,6 +20,10 @@ enum ActionId {
     TabSelectPrevious,
     /// 将剪贴板文字粘贴到获得焦点的会话。
     TerminalPaste,
+    /// 复制获得焦点的会话的选区。
+    TerminalCopy,
+    /// 清除获得焦点的会话的选区。
+    TerminalSelectionClear,
     /// 取消正在进行的应用内拖拽。
     DragCancel,
 }
@@ -33,6 +37,8 @@ impl ActionId {
             Self::TabSelectNext => "tab.select.next",
             Self::TabSelectPrevious => "tab.select.previous",
             Self::TerminalPaste => "terminal.paste",
+            Self::TerminalCopy => "terminal.copy",
+            Self::TerminalSelectionClear => "terminal.selection.clear",
             Self::DragCancel => "interaction.drag.cancel",
         }
     }
@@ -44,7 +50,9 @@ impl ActionId {
             Self::TabClose => Box::new(WindowShortcut::CloseActiveTab),
             Self::TabSelectNext => Box::new(WindowShortcut::SelectTab(TabDirection::Next)),
             Self::TabSelectPrevious => Box::new(WindowShortcut::SelectTab(TabDirection::Previous)),
-            Self::TerminalPaste => Box::new(PasteShortcut),
+            Self::TerminalPaste => Box::new(TerminalShortcut::Paste),
+            Self::TerminalCopy => Box::new(TerminalShortcut::Copy),
+            Self::TerminalSelectionClear => Box::new(TerminalShortcut::ClearSelection),
             Self::DragCancel => Box::new(WindowShortcut::CancelDrag),
         }
     }
@@ -64,10 +72,17 @@ pub(crate) enum WindowShortcut {
     CancelDrag,
 }
 
-/// 由有焦点的终端组件接收的粘贴动作。
+/// 由有焦点的终端组件接收的动作。
 #[derive(Action, Clone, PartialEq)]
 #[action(namespace = moe, no_json, no_register)]
-pub(crate) struct PasteShortcut;
+pub(crate) enum TerminalShortcut {
+    /// 从系统剪贴板粘贴文字。
+    Paste,
+    /// 将当前选区写入系统剪贴板。
+    Copy,
+    /// 清除当前选区并结束选择手势。
+    ClearSelection,
+}
 
 /// 每组绑定的用户修改权限。
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -141,6 +156,8 @@ const BINDINGS: &[BindingSpec] = keymap! {
     TabSelectNext in Window, Configurable, Condition::Ready(None) => ["ctrl-tab", "ctrl-pagedown"];
     TabSelectPrevious in Window, Configurable, Condition::Ready(None) => ["ctrl-shift-tab", "ctrl-pageup"];
     TerminalPaste in Terminal, Configurable, Condition::Ready(None) => ["ctrl-shift-v"];
+    TerminalCopy in Terminal, Configurable, Condition::Ready(Some("has_selection")) => ["ctrl-c"];
+    TerminalSelectionClear in Terminal, Configurable, Condition::Ready(Some("has_selection")) => ["escape"];
     DragCancel in Window, Fixed, Condition::Dragging => ["escape"];
 };
 
@@ -148,6 +165,7 @@ const BINDINGS: &[BindingSpec] = keymap! {
 const PLATFORM_DEFAULTS: &[(OperatingSystem, ActionId, &[&str])] = &[
     (OperatingSystem::Mac, ActionId::TabClose, &["cmd-w"]),
     (OperatingSystem::Mac, ActionId::TerminalPaste, &["cmd-v"]),
+    (OperatingSystem::Mac, ActionId::TerminalCopy, &["ctrl-c", "cmd-c"]),
 ];
 
 /// 选择平台默认覆盖，用户配置仍由同一套校验和编译逻辑处理。
@@ -408,7 +426,18 @@ mod tests {
                 matched_action("escape", &normal),
                 Some(WindowShortcut::CloseActiveTab)
             ));
-            assert!(matched_action("ctrl-c", &normal).is_none());
+            let ctrl_c = [Keystroke::parse("ctrl-c").unwrap()];
+            assert!(keymap.bindings_for_input(&ctrl_c, &normal).0.is_empty());
+            let mut selection = terminal.clone();
+            selection.add("has_selection");
+            let selected = [window.clone(), selection];
+            let copy = keymap.bindings_for_input(&ctrl_c, &selected).0;
+            assert!(matches!(
+                copy.first().and_then(|binding| {
+                    binding.action().as_any().downcast_ref::<TerminalShortcut>()
+                }),
+                Some(TerminalShortcut::Copy)
+            ));
             assert!(
                 keymap
                     .bindings_for_input(&[Keystroke::parse("ctrl-k").unwrap()], &normal)

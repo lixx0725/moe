@@ -1,15 +1,18 @@
-//! 将终端区域的鼠标命中转换为本地滚动或终端协议。
+//! 将终端区域的鼠标命中转换为本地选择、滚动或终端协议。
 
-use alacritty_terminal::term::TermMode;
+use alacritty_terminal::{index::Side, term::TermMode};
 use gpui::{
     Bounds, Context, Div, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, Stateful, Window, prelude::*,
+    Pixels, Point, ScrollEvent, Size, Stateful, Window, point, prelude::*, size,
 };
 
 use super::TerminalView;
 use crate::{
-    interaction::{WheelTarget, route_wheel},
-    terminal::mouse::{self, CellPoint},
+    interaction::{PressTarget, WheelTarget, route_press, route_wheel},
+    terminal::{
+        SelectionChange,
+        mouse::{self, CellPoint},
+    },
 };
 
 /// 按下后由 PTY 持有的一个鼠标手势。
@@ -22,6 +25,14 @@ struct ReportedPress {
     mode: TermMode,
 }
 
+/// 一次按下确定的手势归属，直至松开或失焦。
+enum Press {
+    /// 左键正在修改本地选区。
+    Selection,
+    /// 会话已将按下发送给 PTY。
+    Report(ReportedPress),
+}
+
 /// 属于一个终端视图的指针状态。
 #[derive(Default)]
 pub(super) struct PointerState {
@@ -31,18 +42,15 @@ pub(super) struct PointerState {
     remainder: f32,
     /// 上次滚轮的接收方，路由变化时清除旧增量。
     wheel_target: Option<WheelTarget>,
-    /// 已经向 PTY 上报按下的按钮。
-    press: Option<ReportedPress>,
+    /// 当前手势归属。
+    press: Option<Press>,
     /// 无键悬停时最近一次上报的行列。
     hover: Option<CellPoint>,
 }
 
 impl TerminalView {
     /// 安装终端区域的滚轮和鼠标监听。页签栏有自己的命中范围。
-    pub(super) fn bind_pointer(
-        mut element: Stateful<Div>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    pub(super) fn bind_pointer(mut element: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             element = element
                 .on_mouse_down(button, cx.listener(Self::mouse_down))
@@ -54,24 +62,53 @@ impl TerminalView {
             .on_scroll(cx.listener(Self::scroll))
     }
 
-    /// 将逻辑像素转换为网格行列，排除边缘留白。
-    fn cell_at(&self, position: Point<Pixels>) -> Option<CellPoint> {
+    /// 返回从网格原点算起的坐标，单位为单元格。
+    fn grid_position(&self, position: Point<Pixels>) -> Point<f32> {
         let relative = position - self.origin;
-        let column = (relative.x / self.cell.width).floor();
-        let row = (relative.y / self.cell.height).floor();
-        let columns = (self.pointer.bounds.size.width / self.cell.width)
-            .floor()
-            .clamp(2., 1024.);
-        let rows = (self.pointer.bounds.size.height / self.cell.height)
-            .floor()
-            .clamp(1., 512.);
+        point(relative.x / self.cell.width, relative.y / self.cell.height)
+    }
+
+    /// 计算当前绘制范围容纳的整行整列。
+    pub(super) fn grid_extent(&self) -> Size<f32> {
+        let viewport = self.pointer.bounds.size;
+        size(
+            (viewport.width / self.cell.width).floor().clamp(2., 1024.),
+            (viewport.height / self.cell.height).floor().clamp(1., 512.),
+        )
+    }
+
+    /// 命中有效网格单元，排除边缘留白。
+    fn cell_at(&self, position: Point<Pixels>) -> Option<CellPoint> {
+        let grid = self.grid_extent();
+        let hit = self.grid_position(position);
         (self.pointer.bounds.contains(&position)
-            && (0. ..columns).contains(&column)
-            && (0. ..rows).contains(&row))
+            && (0. ..grid.width).contains(&hit.x)
+            && (0. ..grid.height).contains(&hit.y))
         .then_some(CellPoint {
-            column: column as u16,
-            row: row as u16,
+            column: hit.x as u16,
+            row: hit.y as u16,
         })
+    }
+
+    /// 选区端点可落在半格边界，拖出终端时限制在最近的网格边缘。
+    fn selection_at(&self, position: Point<Pixels>) -> (CellPoint, Side) {
+        let grid = self.grid_extent();
+        let hit = self.grid_position(position);
+        let x = hit.x.clamp(0., grid.width);
+        let column = x.floor().min(grid.width - 1.);
+        let side = if x - column < 0.5 {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        let row = hit.y.floor().clamp(0., grid.height - 1.);
+        (
+            CellPoint {
+                column: column as u16,
+                row: row as u16,
+            },
+            side,
+        )
     }
 
     /// 保持触控板的亚行精度，历史浏览、程序鼠标和应用光标走独立路径。
@@ -79,7 +116,9 @@ impl TerminalView {
         if !self.pointer.bounds.contains(&event.position) {
             return;
         }
-        let local = event.modifiers.shift || self.session.display_offset() > 0;
+        let local = event.modifiers.shift
+            || self.session.display_offset() > 0
+            || matches!(self.pointer.press, Some(Press::Selection));
         let mode = self.session.mode();
         let target = route_wheel(mode, local);
         if self.pointer.wheel_target != Some(target) {
@@ -120,7 +159,7 @@ impl TerminalView {
         cx.stop_propagation();
     }
 
-    /// 同一次按下和释放交给同一个 PTY，普通点击只给终端设置焦点。
+    /// 锁定手势归属，修饰键或终端模式随后变化时也沿用原接收方。
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if cx.has_active_drag() {
             return;
@@ -128,43 +167,83 @@ impl TerminalView {
         if event.button == MouseButton::Left {
             window.focus(&self.focus, cx);
         }
-        if self.pointer.press.is_some()
-            || event.modifiers.shift
-            || !self.session.is_running()
-            || self.session.display_offset() > 0
-        {
+        if self.pointer.press.is_some() {
             return;
         }
+        let Some(point) = self.cell_at(event.position) else {
+            return;
+        };
         let mode = self.session.mode();
-        if !mode.intersects(TermMode::MOUSE_MODE) {
-            return;
-        }
-        if let Some(point) = self.cell_at(event.position)
-            && let Some(button) = button_code(event.button)
-            && let Some(bytes) =
-                mouse::report(mode, button, modifier_bits(event.modifiers), point, false)
-        {
-            self.pointer.press = Some(ReportedPress {
-                button,
-                point,
-                mode,
-            });
-            self.session.write(bytes);
-            cx.stop_propagation();
+        let local =
+            event.modifiers.shift || !self.session.is_running() || self.session.display_offset() > 0;
+        match route_press(mode, local) {
+            PressTarget::Local if event.button == MouseButton::Left => {
+                let (point, side) = self.selection_at(event.position);
+                self.session.change_selection(SelectionChange::Begin(point, side));
+                self.pointer.press = Some(Press::Selection);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            PressTarget::MouseReport => {
+                if let Some(button) = button_code(event.button)
+                    && let Some(bytes) =
+                        mouse::report(mode, button, modifier_bits(event.modifiers), point, false)
+                {
+                    self.pointer.press = Some(Press::Report(ReportedPress {
+                        button,
+                        point,
+                        mode,
+                    }));
+                    self.session.write(bytes);
+                    cx.stop_propagation();
+                }
+            }
+            PressTarget::Local => {}
         }
     }
 
-    /// 仅给已收到按下通知的程序发送释放，允许鼠标在网格外松开。
+    /// 结束原手势，鼠标在网格外松开时也会收到事件。
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .pointer
-            .press
-            .as_ref()
-            .is_some_and(|press| Some(press.button) == button_code(event.button))
-        {
-            let point = self.cell_at(event.position);
-            self.release_pointer(point, modifier_bits(event.modifiers));
+        match &self.pointer.press {
+            Some(Press::Selection) if event.button == MouseButton::Left => {
+                self.extend_selection(event.position, cx);
+                self.stop_selection_drag();
+                cx.stop_propagation();
+            }
+            Some(Press::Report(press)) if Some(press.button) == button_code(event.button) => {
+                let point = self.cell_at(event.position);
+                self.release_pointer(point, modifier_bits(event.modifiers));
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    /// 窗口捕获阶段处理本地拖动，指针跨过页签栏时仍沿用同一选区。
+    pub(super) fn track_selection_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !matches!(self.pointer.press, Some(Press::Selection)) {
+            return;
+        }
+        if event.pressed_button.is_some() {
+            self.extend_selection(event.position, cx);
             cx.stop_propagation();
+        } else {
+            self.stop_selection_drag();
+        }
+    }
+
+    /// 更新末端并请求重绘，网格失效时等待下一次按下。
+    fn extend_selection(&self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let (point, side) = self.selection_at(position);
+        if self.session.change_selection(SelectionChange::Extend(point, side)) {
+            cx.notify();
+        }
+    }
+
+    /// 结束本地选择手势，保留已有网格选区。
+    pub(super) fn stop_selection_drag(&mut self) {
+        if matches!(self.pointer.press, Some(Press::Selection)) {
+            self.pointer.press = None;
         }
     }
 
@@ -176,7 +255,7 @@ impl TerminalView {
         let Some(point) = self.cell_at(event.position) else {
             return;
         };
-        if let Some(press) = &mut self.pointer.press {
+        if let Some(Press::Report(press)) = &mut self.pointer.press {
             if point == press.point {
                 return;
             }
@@ -222,7 +301,7 @@ impl TerminalView {
 
     /// 发送相应协议的释放，坐标越界时回退到最后一次成功上报的位置。
     fn release_pointer(&mut self, point: Option<CellPoint>, modifiers: u8) {
-        let Some(press) = self.pointer.press.take() else {
+        let Some(Press::Report(press)) = self.pointer.press.take() else {
             return;
         };
         let report = point

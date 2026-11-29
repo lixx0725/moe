@@ -1,6 +1,23 @@
-//! 为终端滚轮选择会话内的接收方。
+//! 为终端按下和滚轮选择会话内的接收方。
 
 use alacritty_terminal::term::TermMode;
+
+/// 按下时为整次手势确定接收方。
+pub(crate) enum PressTarget {
+    /// 交给本地交互，左键可开始文本选择。
+    Local,
+    /// 交给启用鼠标上报的终端程序。
+    MouseReport,
+}
+
+/// 在 Shift 按下或浏览回滚历史时，允许本地交互优先处理。
+pub(crate) fn route_press(mode: TermMode, local: bool) -> PressTarget {
+    if !local && mode.intersects(TermMode::MOUSE_MODE) {
+        PressTarget::MouseReport
+    } else {
+        PressTarget::Local
+    }
+}
 
 /// 终端滚轮在当前模式下的接收方。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,6 +55,8 @@ mod tests {
             WheelTarget::AlternateScreen
         ));
         let mouse = alternate | TermMode::MOUSE_REPORT_CLICK;
+        assert!(matches!(route_press(mouse, false), PressTarget::MouseReport));
+        assert!(matches!(route_press(mouse, true), PressTarget::Local));
         assert!(matches!(
             route_wheel(mouse, false),
             WheelTarget::MouseReport

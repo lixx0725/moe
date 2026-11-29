@@ -7,17 +7,17 @@ mod render;
 use alacritty_terminal::term::TermMode;
 use futures::{StreamExt, channel::mpsc::UnboundedReceiver};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Font, FontFeatures, KeyDownEvent, Pixels, Point, Size,
-    Window, font, px, size,
+    ClipboardItem, Context, EventEmitter, FocusHandle, Font, FontFeatures, KeyDownEvent, Pixels,
+    Point, Size, Window, font, px, size,
 };
 use std::ops::Range;
 
 use self::{pointer::PointerState, render::Caret};
 use crate::{
-    interaction::{self, InteractionContext, PasteShortcut, Scope},
+    interaction::{self, InteractionContext, Scope, TerminalShortcut},
     platform,
     session::{Session, SessionEvent, SessionUpdate},
-    terminal::input,
+    terminal::{SelectionChange, input},
 };
 
 /// 绘制一个会话并保存属于它的原生输入状态。
@@ -146,16 +146,33 @@ impl TerminalView {
         }
     }
 
-    /// 从剪贴板读取文本，并按有焦点的会话当前协议编码。
-    fn paste(&mut self, _: &PasteShortcut, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus.is_focused(window)
-            && self.marked.is_empty()
-            && let Some(text) = cx
-                .read_from_clipboard()
-                .and_then(|clipboard| clipboard.text())
-        {
-            let bracketed = self.session.mode().contains(TermMode::BRACKETED_PASTE);
-            self.session.write(input::paste(&text, bracketed));
+    /// 重新检查焦点和选区，网格在上一帧之后变化时允许按键继续分发。
+    fn shortcut(&mut self, action: &TerminalShortcut, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) || !self.marked.is_empty() {
+            cx.propagate();
+            return;
+        }
+        match action {
+            TerminalShortcut::Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let bracketed = self.session.mode().contains(TermMode::BRACKETED_PASTE);
+                    self.session.write(input::paste(&text, bracketed));
+                }
+            }
+            TerminalShortcut::Copy => {
+                match self.session.read_screen(|term| term.selection_to_string()) {
+                    Some(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    None => cx.propagate(),
+                }
+            }
+            TerminalShortcut::ClearSelection => {
+                self.stop_selection_drag();
+                if self.session.change_selection(SelectionChange::Clear) {
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }
         }
     }
 }

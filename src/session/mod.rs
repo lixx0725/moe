@@ -8,7 +8,7 @@ mod tests;
 
 use crate::{
     logging::{Field, Kind, Level, Logger},
-    terminal::{Screen, palette},
+    terminal::{Screen, SelectionChange, palette},
 };
 use alacritty_terminal::{
     event::{Event, WindowSize},
@@ -105,6 +105,11 @@ impl Session {
     /// 改变此会话本地回滚位置，增量以终端行为单位。
     pub(crate) fn scroll(&self, lines: i32) {
         self.screen.scroll(lines);
+    }
+
+    /// 更新当前会话的本地选区，客户端据返回值决定是否重绘。
+    pub(crate) fn change_selection(&self, change: SelectionChange) -> bool {
+        self.screen.change_selection(change)
     }
 
     /// 返回历史回滚行数，用于滚轮与鼠标上报的优先级判断。

@@ -77,6 +77,10 @@ MOE_ENV = "development"
 
 点击 `+` 使用配置中的默认 Profile 启动会话。命令行指定的 Shell、Profile 和参数用在首个页签。点击页签即可切换，后台命令继续运行。拖动页签标题可以在当前窗口中重排，插入标记显示落点，按 `Esc` 取消拖拽。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
 
+在终端输出中左键拖拽可选中文本，历史输出也可以选择。启用了鼠标上报的程序接收普通拖拽，按住 `Shift` 开始拖拽可使用 Moe 的选区。
+
+可以用持续运行的命令验证。Windows 运行 `ping -t 127.0.0.1`，macOS 或 Linux 运行 `ping 127.0.0.1`。拖选一行输出，按 `Ctrl+C` 后把剪贴板粘贴到其他应用，确认命令仍在运行。回到 Moe，按 `Esc` 清除选区，再按 `Ctrl+C` 停止命令。
+
 ## 快捷键
 
 | 动作 ID | Windows / Linux | macOS |
@@ -86,6 +90,8 @@ MOE_ENV = "development"
 | `tab.select.next` | `Ctrl+Tab` 或 `Ctrl+PageDown` | `Ctrl+Tab` 或 `Ctrl+PageDown` |
 | `tab.select.previous` | `Ctrl+Shift+Tab` 或 `Ctrl+PageUp` | `Ctrl+Shift+Tab` 或 `Ctrl+PageUp` |
 | `terminal.paste` | `Ctrl+Shift+V` | `Cmd+V` |
+| `terminal.copy`（有选区） | `Ctrl+C` | `Ctrl+C` 或 `Cmd+C` |
+| `terminal.selection.clear`（有选区） | `Esc` | `Esc` |
 
 在用户配置目录的 `moe/keybindings.toml` 写入要覆盖的动作，重启后生效。配置目录在 Windows 通常是 `%APPDATA%`，Linux 是 `$XDG_CONFIG_HOME` 或 `~/.config`，macOS 是 `~/Library/Application Support`。
 

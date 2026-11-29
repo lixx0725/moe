@@ -8,8 +8,9 @@ use alacritty_terminal::{
     vte::ansi::{Color, CursorShape, NamedColor, Rgb},
 };
 use gpui::{
-    Bounds, Context, ElementInputHandler, Font, FontWeight, Hsla, IntoElement, Pixels, Point, Size,
-    TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+    Bounds, Context, DispatchPhase, ElementInputHandler, Font, FontWeight, Hsla, IntoElement,
+    MouseMoveEvent, Pixels, Point, Size, TextAlign, TextRun, Window, canvas, div, fill, point,
+    prelude::*, px, rgb, size,
 };
 
 impl TerminalView {
@@ -18,10 +19,10 @@ impl TerminalView {
         let aligned = |value: Pixels| px((f32::from(value) * scale).round() / scale);
         self.origin = point(aligned(bounds.origin.x), aligned(bounds.origin.y));
         self.pointer.bounds = bounds;
-        let columns = ((bounds.size.width / self.cell.width).floor() as u16).clamp(2, 1024);
-        let rows = ((bounds.size.height / self.cell.height).floor() as u16).clamp(1, 512);
+        let grid = self.grid_extent();
+        let rows = grid.height as u16;
         self.session.fit(WindowSize {
-            num_cols: columns,
+            num_cols: grid.width as u16,
             num_lines: rows,
             cell_width: (f32::from(self.cell.width) * scale).round().clamp(1., 63.) as u16,
             cell_height: (f32::from(self.cell.height) * scale)
@@ -50,7 +51,15 @@ impl TerminalView {
                 };
                 let column = entry.point.column.0;
                 let cell = entry.cell;
-                if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                // 使用后端的宽字符边界判断，光标仍由 Moe 单独绘制。
+                let selected = content.selection.is_some_and(|selection| {
+                    selection.contains_cell(&entry, entry.point, CursorShape::Hidden)
+                });
+                let leading_spacer = cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER);
+                if leading_spacer && !selected {
                     continue;
                 }
                 let mut fg = resolve(cell.fg, content.colors);
@@ -58,17 +67,17 @@ impl TerminalView {
                 if cell.flags.contains(Flags::INVERSE) {
                     std::mem::swap(&mut fg, &mut bg);
                 }
+                if selected {
+                    fg = rgb(0xf5f8ff).into();
+                    bg = rgb(0x335478).into();
+                }
                 let style = Style {
                     fg,
                     bg,
                     bold: cell.flags.contains(Flags::BOLD),
                 };
-                let spacer = cell.flags.contains(Flags::WIDE_CHAR_SPACER);
-                if spacer {
-                    continue;
-                }
                 let wide = cell.flags.contains(Flags::WIDE_CHAR);
-                let hidden = cell.flags.contains(Flags::HIDDEN);
+                let hidden = leading_spacer || cell.flags.contains(Flags::HIDDEN);
                 let character = if hidden || cell.c == '\t' {
                     ' '
                 } else {
@@ -155,6 +164,7 @@ impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let capture = cx.entity();
         let typing = capture.clone();
+        let pointer = capture.downgrade();
         let focus = self.focus.clone();
         let cell = self.cell;
         let font = self.font.clone();
@@ -163,6 +173,13 @@ impl Render for TerminalView {
         if !self.marked.is_empty() {
             keys.add("composing");
         }
+        if self.session.read_screen(|term| {
+            term.selection
+                .as_ref()
+                .is_some_and(|selection| selection.to_range(term).is_some())
+        }) {
+            keys.add("has_selection");
+        }
         Self::bind_pointer(div().id("terminal"), cx)
             .track_focus(&self.focus)
             .key_context(keys)
@@ -170,7 +187,7 @@ impl Render for TerminalView {
             .overflow_hidden()
             .p(px(8.))
             .bg(background)
-            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::shortcut))
             .on_key_down(cx.listener(Self::key_down))
             .child(
                 canvas(
@@ -181,6 +198,13 @@ impl Render for TerminalView {
                         })
                     },
                     move |bounds, (runs, origin, cursor, marked), window, cx| {
+                        let pointer = pointer.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if matches!(phase, DispatchPhase::Capture) {
+                                let _ = pointer
+                                    .update(cx, |view, cx| view.track_selection_drag(event, cx));
+                            }
+                        });
                         if focus.is_focused(window) {
                             window.handle_input(
                                 &focus,

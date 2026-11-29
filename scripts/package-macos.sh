@@ -19,7 +19,7 @@ target=aarch64-apple-darwin
 [[ $(rustc -vV | sed -n 's/^host: //p') == "$target" ]] ||
     package_error '需要原生 arm64 Rust 工具链。'
 build_package_binary macos arm64 "$target"
-lipo -verify_arch arm64 "$package_binary"
+lipo "$package_binary" -verify_arch arm64
 
 app="$package_stage/image/Moe.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

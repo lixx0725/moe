@@ -86,7 +86,7 @@ jobs:
           test -L "$mountpoint/Applications"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" | grep -Fx "$version"
           codesign --verify --strict "$app"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/moe"
+          lipo "$app/Contents/MacOS/moe" -verify_arch arm64
           test "$("$app/Contents/MacOS/moe" --version)" = "moe $version"
 
       - name: Build and check Linux packages

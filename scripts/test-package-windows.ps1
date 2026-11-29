@@ -87,11 +87,12 @@ function Assert-InstalledVersion {
     $previousPath = $env:Path
     try {
         $env:Path = "$installDir;$previousPath"
-        $entry = Get-Command moe -CommandType Application
+        # 两个入口共享名称，按 PowerShell 的命令优先顺序检查首项。
+        $entry = Get-Command moe -CommandType Application -All | Select-Object -First 1
         if ($entry.Source -ne $installedCli) {
             throw "PowerShell 未选中 moe.com：$($entry.Source)"
         }
-        $help = & $entry.Source -h
+        $help = moe -h
         if ($LASTEXITCODE -ne 0 -or ($help | Out-String) -notmatch '--shell') {
             throw 'PowerShell 没有收到 Moe 帮助输出。'
         }
