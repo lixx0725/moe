@@ -122,6 +122,9 @@ impl TerminalView {
 
     /// 同一次按下和释放交给同一个 PTY，普通点击只给终端设置焦点。
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.has_active_drag() {
+            return;
+        }
         if event.button == MouseButton::Left {
             window.focus(&self.focus, cx);
         }
@@ -167,6 +170,9 @@ impl TerminalView {
 
     /// 在报告移动的模式下按网格位置去重。
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if cx.has_active_drag() {
+            return;
+        }
         let Some(point) = self.cell_at(event.position) else {
             return;
         };

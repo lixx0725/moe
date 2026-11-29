@@ -1,7 +1,7 @@
 //! 将网格数据转成 GPUI 绘制使用的字形和颜色。
 
 use super::{FONT_SIZE, TerminalView};
-use crate::terminal::palette;
+use crate::{interaction::Scope, terminal::palette};
 use alacritty_terminal::{
     event::WindowSize,
     term::{cell::Flags, color::Colors},
@@ -159,12 +159,18 @@ impl Render for TerminalView {
         let cell = self.cell;
         let font = self.font.clone();
         let background = display_color(palette::background());
+        let mut keys = Scope::Terminal.key_context();
+        if !self.marked.is_empty() {
+            keys.add("composing");
+        }
         Self::bind_pointer(div().id("terminal"), cx)
             .track_focus(&self.focus)
+            .key_context(keys)
             .size_full()
             .overflow_hidden()
             .p(px(8.))
             .bg(background)
+            .on_action(cx.listener(Self::paste))
             .on_key_down(cx.listener(Self::key_down))
             .child(
                 canvas(

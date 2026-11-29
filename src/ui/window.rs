@@ -4,7 +4,11 @@ use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use std::{cell::RefCell, rc::Rc};
 
 use super::workspace::WorkspaceView;
-use crate::app::{AppServices, StartedSession};
+use crate::{
+    app::{AppServices, StartedSession},
+    interaction::install_keymap,
+    logging::{Field, Kind, Level, Subject},
+};
 
 /// 打开窗口并运行图形事件循环。
 pub(crate) fn run(
@@ -14,6 +18,19 @@ pub(crate) fn run(
     let failure = Rc::new(RefCell::new(None));
     let launch_failure = failure.clone();
     gpui_platform::application().run(move |cx: &mut App| {
+        let keybindings = services.keybindings_path();
+        if let Some(error) = install_keymap(keybindings.as_deref(), cx) {
+            services.logger.log(
+                Level::Warn,
+                Kind::KeymapLoadFailed,
+                Subject::App,
+                format_args!("Using default shortcuts: {error}"),
+                keybindings
+                    .iter()
+                    .map(|path| Field::path("config", path))
+                    .collect::<Vec<_>>(),
+            );
+        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

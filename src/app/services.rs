@@ -36,6 +36,14 @@ impl AppServices {
         }
     }
 
+    /// 当前版本的用户快捷键文件。旧版 keymap.toml 保留原有含义。
+    pub(crate) fn keybindings_path(&self) -> Option<PathBuf> {
+        self.paths
+            .config_dir
+            .as_ref()
+            .map(|directory| directory.join("keybindings.toml"))
+    }
+
     /// 启动首个或后续 Shell。每个请求获得独立的会话编号。
     pub(crate) fn start_session(
         &self,

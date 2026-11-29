@@ -47,7 +47,28 @@ moe --shell /bin/bash
 
 ## 使用页签
 
-点击 `+` 打开本机默认 Shell，起始目录沿用启动 Moe 时的目录。命令行指定的 Shell 和参数用在首个页签。点击页签即可切换，后台命令继续运行。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
+点击 `+` 打开本机默认 Shell，起始目录沿用启动 Moe 时的目录。命令行指定的 Shell 和参数用在首个页签。点击页签即可切换，后台命令继续运行。拖动页签标题可以在当前窗口中重排，插入标记显示落点，按 `Esc` 取消拖拽。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
+
+## 快捷键
+
+| 动作 ID | Windows / Linux | macOS |
+| --- | --- | --- |
+| `tab.new` | `Ctrl+Shift+T` | `Cmd+Shift+T` |
+| `tab.close` | `Ctrl+Shift+W` | `Cmd+W` |
+| `tab.select.next` | `Ctrl+Tab` 或 `Ctrl+PageDown` | `Ctrl+Tab` 或 `Ctrl+PageDown` |
+| `tab.select.previous` | `Ctrl+Shift+Tab` 或 `Ctrl+PageUp` | `Ctrl+Shift+Tab` 或 `Ctrl+PageUp` |
+| `terminal.paste` | `Ctrl+Shift+V` | `Cmd+V` |
+
+在用户配置目录的 `moe/keybindings.toml` 写入要覆盖的动作，重启后生效。配置目录在 Windows 通常是 `%APPDATA%`，Linux 是 `$XDG_CONFIG_HOME` 或 `~/.config`，macOS 是 `~/Library/Application Support`。
+
+```toml
+[bindings]
+"tab.select.next" = ["ctrl-tab", "alt-right"]
+"tab.select.previous" = ["ctrl-shift-tab", "alt-left"]
+"terminal.paste" = ["ctrl-shift-v"]
+```
+
+每个数组替换该动作的可修改默认键位，`[]` 清除这些键位。数组中的每个字符串是独立键位，空格分隔的是同一条多步序列。修饰键 `secondary` 在 macOS 表示 Command，在 Windows/Linux 表示 Ctrl。用户键位优先于同一作用域的普通默认键位，互相冲突的用户键位会报告错误并采用默认表。拖拽期间的 `Esc` 是固定绑定。终端正文里，未被快捷键接管的 `Ctrl+C` 和 `Ctrl+V` 仍会送入会话。
 
 ## 查看诊断日志
 

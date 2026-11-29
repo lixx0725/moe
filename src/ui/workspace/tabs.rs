@@ -1,14 +1,50 @@
-//! 绘制页签、关闭按钮和新建按钮。
+//! 绘制页签，连接页签栏的点击和同窗口拖拽。
 
-use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
+use gpui::{Context, EntityId, IntoElement, Render, Window, div, prelude::*, px, rgb};
 
 use super::WorkspaceView;
+use crate::{
+    interaction::Scope,
+    workspace::{DropSide, TabId},
+};
+
+/// 拖起时捕获来源，落下时由目标工作区重新解析页签身份。
+struct TabDrag {
+    /// 来源工作区。页签编号只在这个工作区内有效。
+    workspace: EntityId,
+    /// 源页签的稳定身份。
+    tab: TabId,
+}
+
+/// 指针下方的拖拽预览，仅复制可见标题。
+struct TabDragPreview {
+    /// 拖起时可见的页签标题。
+    title: String,
+}
+
+impl Render for TabDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(200.))
+            .px(px(9.))
+            .py(px(5.))
+            .rounded(px(5.))
+            .bg(rgb(0x373e4d))
+            .text_color(rgb(0xe2e5eb))
+            .text_size(px(13.))
+            .truncate()
+            .child(self.title.clone())
+    }
+}
 
 impl WorkspaceView {
     /// 页签列表独立横向滚动，新建按钮一直可见。
     pub(super) fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.workspace.active();
+        let owner = cx.entity_id();
+        let workspace = cx.entity().downgrade();
         div()
+            .key_context(Scope::TabBar.key_context())
             .flex()
             .items_center()
             .gap(px(4.))
@@ -29,7 +65,10 @@ impl WorkspaceView {
                     .track_scroll(&self.tabs_scroll)
                     .children(self.workspace.tabs().iter().map(|tab| {
                         let id = tab.id;
+                        let title = tab.title().to_owned();
+                        let preview_workspace = workspace.clone();
                         div()
+                            .id(("tab", id.get()))
                             .flex()
                             .flex_shrink_0()
                             .items_center()
@@ -38,6 +77,28 @@ impl WorkspaceView {
                                 0x373e4d
                             } else {
                                 0x282c35
+                            }))
+                            .drag_over::<TabDrag>(move |style, drag, _, cx| {
+                                let side = preview_workspace.upgrade().and_then(|view| {
+                                    (drag.workspace == owner)
+                                        .then(|| view.read(cx).workspace.drop_side(drag.tab, id))
+                                        .flatten()
+                                });
+                                match side {
+                                    Some(DropSide::Before) => {
+                                        style.border_l_2().border_color(rgb(0x90b3fa))
+                                    }
+                                    Some(DropSide::After) => {
+                                        style.border_r_2().border_color(rgb(0x90b3fa))
+                                    }
+                                    None => style,
+                                }
+                            })
+                            .on_drop(cx.listener(move |view, drag: &TabDrag, _, cx| {
+                                if drag.workspace == owner && view.workspace.move_tab(drag.tab, id)
+                                {
+                                    cx.notify();
+                                }
                             }))
                             .child(
                                 div()
@@ -48,10 +109,23 @@ impl WorkspaceView {
                                     .max_w(px(200.))
                                     .truncate()
                                     .cursor_pointer()
-                                    .child(tab.title().to_owned())
+                                    .child(title.clone())
                                     .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.activate(id, window, cx)
-                                    })),
+                                        view.activate_from_tab_bar(id, window, cx)
+                                    }))
+                                    .when(!tab.closing, |label| {
+                                        label.on_drag(
+                                            TabDrag {
+                                                workspace: owner,
+                                                tab: id,
+                                            },
+                                            move |_, _, _, cx| {
+                                                cx.new(|_| TabDragPreview {
+                                                    title: title.clone(),
+                                                })
+                                            },
+                                        )
+                                    }),
                             )
                             .child(
                                 div()

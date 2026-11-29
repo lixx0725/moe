@@ -1,6 +1,6 @@
 [package]
 name = "moe"
-version = "0.0.5"
+version = "0.0.6"
 default-run = "moe"
 edition = "2024"
 rust-version = "1.100"
@@ -21,6 +21,7 @@ futures = "0.3.34"
 gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false }
 thiserror = "2.0.21"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

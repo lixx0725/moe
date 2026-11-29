@@ -5,7 +5,6 @@ use std::{env, path::PathBuf};
 /// 当前用户的 Moe 应用目录与默认启动位置。
 pub(crate) struct AppPaths {
     /// 配置及快捷键目录。
-    #[cfg_attr(not(test), expect(dead_code, reason = "配置模块接入时使用"))]
     pub(crate) config_dir: Option<PathBuf>,
     /// 会话和数据库等持久数据的目录。
     #[cfg_attr(not(test), expect(dead_code, reason = "存储模块接入时使用"))]

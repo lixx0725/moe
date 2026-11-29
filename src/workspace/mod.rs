@@ -44,6 +44,24 @@ impl Tab {
     }
 }
 
+/// 沿当前页签显示顺序切换的方向。
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum TabDirection {
+    /// 向右查找，越过末尾后从头继续。
+    Next,
+    /// 向左查找，越过开头后从末尾继续。
+    Previous,
+}
+
+/// 将源页签插入目标页签哪一侧。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DropSide {
+    /// 源页签将位于目标左侧。
+    Before,
+    /// 源页签将位于目标右侧。
+    After,
+}
+
 /// 窗口内的布局和选择状态，可独立于界面框架测试。
 pub(crate) struct Workspace {
     /// 按显示顺序排列的页签。
@@ -130,6 +148,56 @@ impl Workspace {
         }
         self.set_active(Some(id));
         true
+    }
+
+    /// 查找可以激活的相邻页签，跳过正在关闭的会话。
+    pub(crate) fn relative_tab(&self, direction: TabDirection) -> Option<TabId> {
+        let active = self.active?;
+        let index = self.tabs.iter().position(|tab| tab.id == active)?;
+        let left = &self.tabs[..index];
+        let right = &self.tabs[index + 1..];
+        let tab = match direction {
+            TabDirection::Next => right.iter().chain(left).find(|tab| !tab.closing),
+            TabDirection::Previous => left
+                .iter()
+                .rev()
+                .chain(right.iter().rev())
+                .find(|tab| !tab.closing),
+        };
+        tab.map(|tab| tab.id)
+    }
+
+    /// 按当前顺序给出落点预览。源、目标失效或相同均无落点。
+    pub(crate) fn drop_side(&self, source: TabId, target: TabId) -> Option<DropSide> {
+        let (from, to) = self.move_indices(source, target)?;
+        Some(if from < to {
+            DropSide::After
+        } else {
+            DropSide::Before
+        })
+    }
+
+    /// 在松手时重新验证双方身份，只更新顺序，保留活动页签及会话。
+    pub(crate) fn move_tab(&mut self, source: TabId, target: TabId) -> bool {
+        let Some((from, to)) = self.move_indices(source, target) else {
+            return false;
+        };
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        true
+    }
+
+    /// 预览和提交使用相同的规则，位置仅在当前操作内有效。
+    fn move_indices(&self, source: TabId, target: TabId) -> Option<(usize, usize)> {
+        if self.closing || source == target {
+            return None;
+        }
+        let locate = |id| {
+            self.tabs
+                .iter()
+                .position(|tab| tab.id == id && !tab.closing)
+        };
+        Some((locate(source)?, locate(target)?))
     }
 
     /// 请求关闭一个页签，立即将焦点目标移到最近的可用页签。
@@ -286,5 +354,53 @@ mod tests {
         workspace.remove(a);
         workspace.remove(c);
         assert!(workspace.tabs().is_empty());
+    }
+
+    #[test]
+    fn relative_selection_wraps_and_skips_closing_tabs() {
+        let (mut workspace, [a, b, c]) = workspace();
+        assert!(workspace.close(b));
+        assert_eq!(workspace.relative_tab(TabDirection::Next), Some(a));
+        assert_eq!(workspace.relative_tab(TabDirection::Previous), Some(a));
+        assert!(workspace.activate(a));
+        assert_eq!(workspace.relative_tab(TabDirection::Previous), Some(c));
+        assert!(workspace.close(c));
+        assert_eq!(workspace.relative_tab(TabDirection::Next), None);
+    }
+
+    #[test]
+    fn moving_a_tab_preserves_its_session_and_rechecks_the_drop_target() {
+        let (mut workspace, [a, b, c]) = workspace();
+        let session = workspace.tabs()[0].session;
+        assert!(workspace.activate(a));
+        assert_eq!(workspace.drop_side(a, c), Some(DropSide::After));
+        assert!(workspace.move_tab(a, c));
+        assert_eq!(
+            workspace
+                .tabs()
+                .iter()
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>(),
+            [b, c, a]
+        );
+        assert_eq!(workspace.active(), Some(a));
+        assert_eq!(workspace.tabs()[2].session, session);
+
+        assert_eq!(workspace.drop_side(a, b), Some(DropSide::Before));
+        assert!(workspace.close(b));
+        assert!(!workspace.move_tab(a, b));
+        workspace.remove(b);
+        assert!(!workspace.move_tab(a, b));
+        assert!(workspace.move_tab(a, c));
+        assert_eq!(
+            workspace
+                .tabs()
+                .iter()
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>(),
+            [a, c]
+        );
+        assert_eq!(workspace.active(), Some(a));
+        assert_eq!(workspace.tabs()[0].session, session);
     }
 }

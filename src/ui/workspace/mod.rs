@@ -6,15 +6,16 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use gpui::{
-    Context, Entity, IntoElement, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb,
+    Context, Entity, FocusHandle, IntoElement, ScrollHandle, Subscription, Window, div, prelude::*,
+    px, rgb,
 };
 
 use crate::{
     app::{AppServices, StartedSession},
-    interaction::Scope,
+    interaction::{Scope, WindowShortcut},
     logging::{Field, Kind, Level, Subject},
     session::SessionUpdate,
-    workspace::{TabId, Workspace},
+    workspace::{TabDirection, TabId, Workspace},
 };
 
 use super::terminal::TerminalView;
@@ -31,6 +32,8 @@ struct TabView {
 pub(super) struct WorkspaceView {
     /// 页签、活动项、标题及关闭规则。
     workspace: Workspace,
+    /// 没有可交互终端时保留窗口层的快捷键焦点。
+    focus: FocusHandle,
     /// 按页签身份查找终端，后台终端继续处理会话事件。
     views: HashMap<TabId, TabView>,
     /// 创建下一会话所用的启动服务。
@@ -51,6 +54,7 @@ impl WorkspaceView {
     ) -> Self {
         let mut view = Self {
             workspace: Workspace::new(services.logger),
+            focus: cx.focus_handle(),
             views: HashMap::new(),
             services,
             tabs_scroll: ScrollHandle::new(),
@@ -140,24 +144,62 @@ impl WorkspaceView {
                 self.tabs_scroll.scroll_to_item(index);
             }
         } else {
-            window.blur(cx);
+            window.focus(&self.focus, cx);
         }
     }
 
-    /// 按点击目标切换页签。
+    /// 窗口动作根据当前布局解析目标，随后复用与鼠标入口相同的操作。
+    fn window_action(
+        &mut self,
+        action: &WindowShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            WindowShortcut::NewTab => self.open(window, cx),
+            WindowShortcut::CloseActiveTab => {
+                if let Some(id) = self.workspace.active() {
+                    self.close(id, window, cx);
+                }
+            }
+            WindowShortcut::SelectTab(direction) => self.select_relative(*direction, window, cx),
+            WindowShortcut::CancelDrag => {
+                cx.stop_active_drag(window);
+            }
+        }
+    }
+
+    /// 将相对切换解析成稳定的页签身份。
+    fn select_relative(
+        &mut self,
+        direction: TabDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.workspace.relative_tab(direction) {
+            self.activate(id, window, cx);
+        }
+    }
+
+    /// 更新活动页签和终端焦点。
     fn activate(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.workspace.active();
         if self.workspace.activate(id) {
-            self.services.logger.log(
-                Level::Trace,
-                Kind::InputScopeHit,
-                Subject::Tab(id.get()),
-                "Selected a tab from the tab bar",
-                [Field::text("scope", Scope::TabBar.name())],
-            );
             self.selection_changed(previous, window, cx);
             cx.notify();
         }
+    }
+
+    /// 指针直接携带被点中的页签，旧的焦点路径不参与目标解析。
+    fn activate_from_tab_bar(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.services.logger.log(
+            Level::Trace,
+            Kind::InputScopeHit,
+            Subject::Tab(id.get()),
+            "Selected a tab from the tab bar",
+            [Field::text("scope", Scope::TabBar.name())],
+        );
+        self.activate(id, window, cx);
     }
 
     /// 开始回收一个页签的 PTY，其他会话继续运行。
@@ -174,6 +216,7 @@ impl WorkspaceView {
 
     /// 统一关窗请求，仍有 PTY 待回收时保留窗口及事件循环。
     pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        cx.stop_active_drag(window);
         let previous = self.workspace.active();
         self.workspace.close_window();
         self.selection_changed(previous, window, cx);
@@ -252,7 +295,15 @@ impl Render for WorkspaceView {
             .iter()
             .find(|tab| Some(tab.id) == active)
             .and_then(|tab| tab.failure);
+        let mut keys = Scope::Window.key_context();
+        if cx.has_active_drag() {
+            keys.add("dragging");
+        }
         div()
+            .id("workspace")
+            .track_focus(&self.focus)
+            .key_context(keys)
+            .on_action(cx.listener(Self::window_action))
             .size_full()
             .flex()
             .flex_col()

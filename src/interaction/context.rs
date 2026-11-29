@@ -14,13 +14,20 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    /// 返回路由诊断中的稳定区域名。
+    /// 返回快捷键上下文与路由诊断共用的稳定区域名。
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Window => "window",
             Self::TabBar => "tab_bar",
             Self::Terminal => "terminal",
         }
+    }
+
+    /// 将当前组件注册到 GPUI 的焦点路径。
+    pub(crate) fn key_context(self) -> gpui::KeyContext {
+        let mut context = gpui::KeyContext::default();
+        context.add(self.name());
+        context
     }
 }
 
@@ -30,6 +37,6 @@ pub(crate) struct InteractionContext {
     pub(crate) scope: Scope,
     /// 原生输入法仍在组合文字。
     pub(crate) composing: bool,
-    /// 当前终端模式，用于应用光标和括号粘贴。
+    /// 当前终端模式，用于编码应用光标等按键。
     pub(crate) mode: TermMode,
 }

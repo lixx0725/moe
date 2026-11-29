@@ -68,6 +68,8 @@ pub(crate) enum Kind {
     InputScopeHit,
     /// 当前输入区域随页签切换。
     InputFocusChanged,
+    /// 无法加载用户快捷键，应用采用内置默认设置。
+    KeymapLoadFailed,
     /// 窗口已开始关闭。
     WindowClosing,
 }
@@ -100,6 +102,7 @@ impl Kind {
             Self::TabClosed => ("workspace", "tab.closed"),
             Self::InputFocusChanged => ("interaction", "focus.changed"),
             Self::InputScopeHit => ("interaction", "scope.hit"),
+            Self::KeymapLoadFailed => ("interaction", "keymap.load.failed"),
             Self::WindowClosing => ("workspace", "window.closing"),
         };
         EventName { source, name }

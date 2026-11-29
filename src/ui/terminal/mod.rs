@@ -4,6 +4,7 @@ mod ime;
 mod pointer;
 mod render;
 
+use alacritty_terminal::term::TermMode;
 use futures::{StreamExt, channel::mpsc::UnboundedReceiver};
 use gpui::{
     Context, EventEmitter, FocusHandle, Font, FontFeatures, KeyDownEvent, Pixels, Point, Size,
@@ -13,7 +14,7 @@ use std::ops::Range;
 
 use self::{pointer::PointerState, render::Caret};
 use crate::{
-    interaction::{self, InteractionContext, KeyboardInput, Scope},
+    interaction::{self, InteractionContext, PasteShortcut, Scope},
     platform,
     session::{Session, SessionEvent, SessionUpdate},
     terminal::input,
@@ -139,17 +140,22 @@ impl TerminalView {
             composing: !self.marked.is_empty(),
             mode: self.session.mode(),
         };
-        let bytes = match interaction::route_key(&event.keystroke, &context) {
-            Some(KeyboardInput::Paste { bracketed }) => cx
-                .read_from_clipboard()
-                .and_then(|clipboard| clipboard.text())
-                .map(|text| input::paste(&text, bracketed)),
-            Some(KeyboardInput::Write(bytes)) => Some(bytes),
-            None => None,
-        };
-        if let Some(bytes) = bytes {
+        if let Some(bytes) = interaction::route_key(&event.keystroke, &context) {
             self.session.write(bytes);
             cx.stop_propagation();
+        }
+    }
+
+    /// 从剪贴板读取文本，并按有焦点的会话当前协议编码。
+    fn paste(&mut self, _: &PasteShortcut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window)
+            && self.marked.is_empty()
+            && let Some(text) = cx
+                .read_from_clipboard()
+                .and_then(|clipboard| clipboard.text())
+        {
+            let bracketed = self.session.mode().contains(TermMode::BRACKETED_PASTE);
+            self.session.write(input::paste(&text, bracketed));
         }
     }
 }

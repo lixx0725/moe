@@ -2,8 +2,10 @@
 
 mod context;
 mod keyboard;
+mod keymap;
 mod pointer;
 
 pub(crate) use context::{InteractionContext, Scope};
-pub(crate) use keyboard::{KeyboardInput, route_key};
+pub(crate) use keyboard::route_key;
+pub(crate) use keymap::{PasteShortcut, WindowShortcut, install_keymap};
 pub(crate) use pointer::{WheelTarget, route_wheel};
