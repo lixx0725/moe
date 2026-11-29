@@ -16,7 +16,7 @@ cargo run --locked
 
 | 平台 | 构建依赖 | 默认 Shell |
 | --- | --- | --- |
-| Windows | MSVC C++ 工具和含 `fxc.exe` 的 Windows SDK | 优先 PowerShell 7，随后使用 Windows PowerShell |
+| Windows | MSVC C++ 工具和含 `fxc.exe` 的 Windows SDK | 优先 PowerShell 7，随后使用 Windows PowerShell 和命令提示符 |
 | Linux | C/C++ 编译工具、pkg-config、Fontconfig、FreeType、X11、XCB、XKB 和 Wayland 开发包 | 当前账户的 Shell，回退到 `/bin/sh` |
 | macOS | Xcode 构建工具 | 当前账户的 Shell，依次回退到 `/bin/zsh` 和 `/bin/sh` |
 
@@ -45,9 +45,37 @@ moe --shell /bin/bash
 
 构建后尚未把可执行文件加入 PATH 时，可以使用 `cargo run --locked -- --shell <程序>`。用 `moe --help` 查看参数。显式选择启动失败时，错误提示包含程序和原因。
 
+## Shell Profile
+
+首次打开 Moe 时，程序会在用户配置目录下创建 `moe/profiles.toml`，已有文件按原样保留。Windows 的路径是 `%APPDATA%\moe\profiles.toml`，macOS 是 `~/Library/Application Support/moe/profiles.toml`，Linux 使用 `$XDG_CONFIG_HOME/moe/profiles.toml` 或 `~/.config/moe/profiles.toml`。普通启动、`+` 按钮和新建页签快捷键都使用 `default_profile`，默认是 `system`。每次创建会话会重新读取配置。
+
+```toml
+default_profile = "work"
+
+[[profiles]]
+id = "work"
+name = "开发终端"
+program = "bash"
+args = ["-i"]
+cwd = "./project"
+
+[profiles.env]
+MOE_ENV = "development"
+```
+
+| 平台 | `system` 的选择顺序 | 可显式选择的内置 ID |
+| --- | --- | --- |
+| Windows | PowerShell 7、Windows PowerShell、命令提示符 | `pwsh`、`windows-powershell`、`cmd` |
+| macOS | 账户 Shell、`/bin/zsh`、`/bin/sh` | `sh`、`bash`、`zsh`、`fish` |
+| Linux | 账户 Shell、`/bin/sh` | `sh`、`bash`、`zsh`、`fish` |
+
+内置 ID 在相应程序存在时可用。通过同一个 ID 可以覆盖其显示名、参数或目录，省略 `args` 时继承默认参数，`args = []` 清空。参数逐项传递，`env` 只覆盖新会话的子进程环境。相对 `cwd` 按启动 Moe 时的目录解析，省略时使用该目录，必要时使用用户主目录。
+
+`moe --profile work` 为首个页签选择模板，与 `--shell` 互斥。`--` 之后的参数追加到本次启动。选择的模板找不到或启动失败时，诊断会指出该模板。之后新建的页签仍使用 `default_profile`。
+
 ## 使用页签
 
-点击 `+` 打开本机默认 Shell，起始目录沿用启动 Moe 时的目录。命令行指定的 Shell 和参数用在首个页签。点击页签即可切换，后台命令继续运行。拖动页签标题可以在当前窗口中重排，插入标记显示落点，按 `Esc` 取消拖拽。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
+点击 `+` 使用配置中的默认 Profile 启动会话。命令行指定的 Shell、Profile 和参数用在首个页签。点击页签即可切换，后台命令继续运行。拖动页签标题可以在当前窗口中重排，插入标记显示落点，按 `Esc` 取消拖拽。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
 
 ## 快捷键
 

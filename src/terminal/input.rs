@@ -1,42 +1,37 @@
 //! 将控制键转换为终端序列，普通文字通过输入法接口提交。
 
-/// 窗口输入层已识别的终端按键。
-pub(crate) struct TerminalKey<'a> {
-    /// 已规范化的逻辑键名。
-    pub(crate) name: &'a str,
-    /// 键盘布局产生的文本。
-    pub(crate) text: Option<&'a str>,
-    /// Shift 是否按下。
-    pub(crate) shift: bool,
-    /// Alt 是否按下。
-    pub(crate) alt: bool,
-    /// Ctrl 是否按下。
-    pub(crate) control: bool,
-}
+use crate::input::{Key, KeyEvent};
 
 const CSI: &[u8] = b"\x1b[";
 const SS3: &[u8] = b"\x1bO";
 const ESC: u8 = 0x1b;
 
 /// 根据终端模式生成 PTY 输入字节。
-pub(crate) fn encode(key: &TerminalKey<'_>, application_cursor: bool) -> Option<Vec<u8>> {
-    let name = key.name;
-    let parameter = 1 + u8::from(key.shift) + u8::from(key.alt) * 2 + u8::from(key.control) * 4;
+pub(crate) fn encode(event: &KeyEvent<'_>, application_cursor: bool) -> Option<Vec<u8>> {
+    let key = event.stroke();
+    let modifiers = &key.modifiers;
+    if modifiers.platform {
+        return None;
+    }
+    let parameter = 1
+        + u8::from(modifiers.shift)
+        + u8::from(modifiers.alt) * 2
+        + u8::from(modifiers.control) * 4;
 
-    let cursor = match name {
-        "up" => Some(b'A'),
-        "down" => Some(b'B'),
-        "right" => Some(b'C'),
-        "left" => Some(b'D'),
-        "home" => Some(b'H'),
-        "end" => Some(b'F'),
+    let cursor = match key.key {
+        Key::Up => Some(b'A'),
+        Key::Down => Some(b'B'),
+        Key::Right => Some(b'C'),
+        Key::Left => Some(b'D'),
+        Key::Home => Some(b'H'),
+        Key::End => Some(b'F'),
         _ => None,
     };
     if let Some(final_byte) = cursor {
         let plain_prefix = if application_cursor { SS3 } else { CSI };
         return Some(letter_sequence(final_byte, parameter, plain_prefix));
     }
-    if let Some(key) = function_key(name) {
+    if let Key::Function(key @ 1..=12) = key.key {
         return Some(if key <= 4 {
             letter_sequence(b'P' + key - 1, parameter, SS3)
         } else {
@@ -46,40 +41,41 @@ pub(crate) fn encode(key: &TerminalKey<'_>, application_cursor: bool) -> Option<
             )
         });
     }
-    let number = match name {
-        "insert" => Some(2),
-        "delete" => Some(3),
-        "pageup" => Some(5),
-        "pagedown" => Some(6),
+    let number = match key.key {
+        Key::Insert => Some(2),
+        Key::Delete => Some(3),
+        Key::PageUp => Some(5),
+        Key::PageDown => Some(6),
         _ => None,
     };
     if let Some(number) = number {
         return Some(numbered_sequence(number, parameter));
     }
-    if name == "tab" && key.shift {
+    if matches!(key.key, Key::Tab) && modifiers.shift {
         return Some(b"\x1b[Z".to_vec());
     }
-    let byte = match name {
-        "enter" => Some(b'\r'),
-        "backspace" => Some(if key.control { 8 } else { 127 }),
-        "tab" => Some(b'\t'),
-        "escape" => return Some(vec![ESC]),
-        _ if key.control => control_byte(name),
+    let byte = match key.key {
+        Key::Enter => Some(b'\r'),
+        Key::Backspace => Some(if modifiers.control { 8 } else { 127 }),
+        Key::Tab => Some(b'\t'),
+        Key::Escape => return Some(vec![ESC]),
+        Key::Space if modifiers.control => Some(0),
+        Key::Character(character) if modifiers.control => control_byte(character),
+        Key::Unknown("") => return None,
         _ => None,
     };
     if let Some(byte) = byte {
-        return Some(if key.alt { vec![ESC, byte] } else { vec![byte] });
+        return Some(if modifiers.alt {
+            vec![ESC, byte]
+        } else {
+            vec![byte]
+        });
     }
-    if key.alt && !key.control {
+    if modifiers.alt && !modifiers.control {
         let text = key.text?;
         return Some([&[ESC], text.as_bytes()].concat());
     }
     None
-}
-
-fn function_key(name: &str) -> Option<u8> {
-    let number = name.strip_prefix('f')?.parse::<u8>().ok()?;
-    (1..=12).contains(&number).then_some(number)
 }
 
 fn letter_sequence(letter: u8, parameter: u8, prefix: &[u8]) -> Vec<u8> {
@@ -101,19 +97,17 @@ fn numbered_sequence(number: u8, parameter: u8) -> Vec<u8> {
     }
 }
 
-fn control_byte(name: &str) -> Option<u8> {
-    match name {
-        "space" | "@" | "2" => Some(0),
-        "3" => Some(27),
-        "4" => Some(28),
-        "5" => Some(29),
-        "6" => Some(30),
-        "-" | "7" => Some(31),
-        "8" | "?" => Some(127),
-        _ => match name.as_bytes() {
-            [character @ (b'a'..=b'z' | b'['..=b'_')] => Some(*character & 0x1f),
-            _ => None,
-        },
+fn control_byte(character: char) -> Option<u8> {
+    match character {
+        '@' | '2' => Some(0),
+        '3' => Some(27),
+        '4' => Some(28),
+        '5' => Some(29),
+        '6' => Some(30),
+        '-' | '7' => Some(31),
+        '8' | '?' => Some(127),
+        'a'..='z' | '['..='_' => Some(character as u8 & 0x1f),
+        _ => None,
     }
 }
 
@@ -145,6 +139,7 @@ pub(crate) fn paste(text: &str, bracketed: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::{Keystroke, Modifiers};
 
     #[test]
     fn controls_and_terminal_modes_encode_expected_bytes() {
@@ -156,13 +151,16 @@ mod tests {
             ("left", true, false, true, true, b"\x1b[1;6D"),
             ("f5", false, true, false, false, b"\x1b[15;3~"),
         ] {
-            let key = TerminalKey {
-                name,
+            let key = KeyEvent::Press(Keystroke {
+                key: Key::from_name(name),
                 text: None,
-                shift,
-                alt,
-                control,
-            };
+                modifiers: Modifiers {
+                    shift,
+                    alt,
+                    control,
+                    ..Modifiers::default()
+                },
+            });
             assert_eq!(encode(&key, application_cursor).as_deref(), Some(expected));
         }
     }

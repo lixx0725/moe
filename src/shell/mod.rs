@@ -4,11 +4,14 @@ mod program;
 
 use alacritty_terminal::tty::{Options, Shell};
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     io,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
+
+pub(crate) use program::builtin_profile;
 
 /// 解析或启动 Shell 时可以报告给用户的错误。
 #[derive(Debug, Error)]
@@ -36,49 +39,16 @@ pub(crate) enum LaunchError {
         /// 从 1 开始的 Shell 参数位置。
         position: usize,
     },
-    /// Shell 已选定，但 PTY 或子进程启动失败。
-    #[error("could not start shell {}: {source}", .program.display())]
-    Start {
-        /// 已解析的 Shell 路径。
-        program: PathBuf,
-        /// PTY 或操作系统返回的错误。
-        #[source]
-        source: io::Error,
-    },
 }
 
 impl LaunchError {
-    /// 用作日志摘要，保留参数编码失败的位置。
-    pub(crate) fn summary(&self) -> String {
-        match self {
-            Self::Default(_) => "Could not select a default Shell".into(),
-            Self::Selection { .. } => "Could not use the requested Shell".into(),
-            Self::ProgramEncoding(_) => "The Shell path is not valid UTF-8".into(),
-            Self::ArgumentEncoding { position, .. } => {
-                format!("Shell argument {position} is not valid UTF-8")
-            }
-            Self::Start { .. } => "Could not start the Shell".into(),
-        }
-    }
-
-    /// 失败涉及的已知程序路径。
+    /// 能定位到程序时保留原生路径，供日志输出。
     pub(crate) fn program(&self) -> Option<&Path> {
         match self {
             Self::Default(_) => None,
-            Self::ProgramEncoding(program)
-            | Self::Selection { program, .. }
-            | Self::ArgumentEncoding { program, .. }
-            | Self::Start { program, .. } => Some(program),
-        }
-    }
-
-    /// 返回原始 I/O 错误，供日志提取系统错误码和原因链。
-    pub(crate) fn io_cause(&self) -> Option<&io::Error> {
-        match self {
-            Self::Default(source) | Self::Selection { source, .. } | Self::Start { source, .. } => {
-                Some(source)
-            }
-            Self::ProgramEncoding(_) | Self::ArgumentEncoding { .. } => None,
+            Self::Selection { program, .. }
+            | Self::ProgramEncoding(program)
+            | Self::ArgumentEncoding { program, .. } => Some(program),
         }
     }
 }
@@ -92,15 +62,31 @@ pub(crate) struct Launch {
     args: Vec<OsString>,
     /// 传给子进程的起始目录，缺省时由后端继承。
     working_directory: Option<PathBuf>,
+    /// 要覆盖的子进程环境变量。
+    env: BTreeMap<String, String>,
 }
 
 impl Launch {
     /// 解析默认或显式程序。默认参数只随平台默认选择启用。
+    #[cfg(test)]
     pub(crate) fn resolve(
         requested: Option<PathBuf>,
-        mut args: Vec<OsString>,
+        args: Vec<OsString>,
         working_directory: Option<PathBuf>,
     ) -> Result<Self, LaunchError> {
+        Self::prepare(requested, None, args, working_directory, BTreeMap::new())
+    }
+
+    /// 将 Profile 默认参数与本次命令行参数合并，保留显式空数组。
+    pub(crate) fn prepare(
+        requested: Option<PathBuf>,
+        profile_args: Option<Vec<OsString>>,
+        args: Vec<OsString>,
+        working_directory: Option<PathBuf>,
+        env: BTreeMap<String, String>,
+    ) -> Result<Self, LaunchError> {
+        let inherit = profile_args.is_none();
+        let mut effective_args = profile_args.unwrap_or_default();
         let program =
             match requested {
                 Some(requested) => program::resolve(&requested, working_directory.as_deref())
@@ -111,16 +97,18 @@ impl Launch {
                 None => {
                     let (program, defaults) =
                         program::default_shell().map_err(LaunchError::Default)?;
-                    if !defaults.is_empty() {
-                        args.splice(..0, defaults.into_iter().map(OsString::from));
+                    if inherit {
+                        effective_args.extend(defaults.into_iter().map(OsString::from));
                     }
                     program
                 }
             };
+        effective_args.extend(args);
         Ok(Self {
             program,
-            args,
+            args: effective_args,
             working_directory,
+            env,
         })
     }
 
@@ -153,15 +141,17 @@ impl Launch {
                     })
             })
             .collect::<Result<_, _>>()?;
+        let mut env: std::collections::HashMap<String, String> = [
+            ("TERM".into(), "xterm-256color".into()),
+            ("COLORTERM".into(), "truecolor".into()),
+        ]
+        .into();
+        env.extend(self.env.clone());
         Ok(Options {
             shell: Some(Shell::new(program, args)),
             working_directory: self.working_directory.clone(),
             drain_on_exit: true,
-            env: [
-                ("TERM".into(), "xterm-256color".into()),
-                ("COLORTERM".into(), "truecolor".into()),
-            ]
-            .into(),
+            env,
             #[cfg(windows)]
             escape_args: true,
         })

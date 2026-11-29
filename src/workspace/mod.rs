@@ -1,7 +1,7 @@
 //! 决定工作区的页签顺序、激活和关闭规则。
 
 use crate::{
-    logging::{Field, Kind, Level, Logger, Subject},
+    logging::{Field, Kind, Logger, Subject},
     session::SessionId,
 };
 
@@ -127,8 +127,8 @@ impl Workspace {
             closing: false,
             failure: None,
         });
-        self.logger.log(
-            Level::Debug,
+        crate::logging::debug!(
+            self.logger,
             Kind::TabOpened,
             id.subject(),
             "Opened a terminal tab",
@@ -225,8 +225,8 @@ impl Workspace {
             self.set_active(self.neighbor(index));
         }
         let removed = self.tabs.remove(index);
-        self.logger.log(
-            Level::Debug,
+        crate::logging::debug!(
+            self.logger,
             Kind::TabClosed,
             id.subject(),
             "Closed the terminal tab",
@@ -262,8 +262,8 @@ impl Workspace {
         if !self.closing {
             self.closing = true;
             self.active = None;
-            self.logger.log(
-                Level::Debug,
+            crate::logging::debug!(
+                self.logger,
                 Kind::WindowClosing,
                 Subject::Window,
                 "Closing the workspace window",
@@ -292,8 +292,8 @@ impl Workspace {
             if let Some(previous) = previous {
                 fields.push(Field::number("previous_tab", previous.get()));
             }
-            self.logger.log(
-                Level::Debug,
+            crate::logging::debug!(
+                self.logger,
                 Kind::TabActivated,
                 tab.id.subject(),
                 "Activated the terminal tab",

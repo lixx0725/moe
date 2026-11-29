@@ -3,7 +3,10 @@
 use clap::{Parser, error::ErrorKind};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-use crate::logging::{Level, Logger};
+use crate::{
+    logging::{Level, Logger},
+    profile::Selection,
+};
 
 /// 一次命令行启动的参数。
 #[derive(Parser)]
@@ -12,6 +15,14 @@ struct Args {
     /// Shell 可以是 PATH 中的程序名，也可以是可执行文件路径。
     #[arg(long, value_name = "PROGRAM", help = "Shell executable name or path")]
     shell: Option<PathBuf>,
+    /// 使用配置文件中的 Shell 启动模板。
+    #[arg(
+        long,
+        value_name = "ID",
+        conflicts_with = "shell",
+        help = "Shell profile ID for the first tab"
+    )]
+    profile: Option<String>,
     /// 控制本次运行写到 stderr 的最低日志等级。
     #[arg(
         long,
@@ -45,7 +56,12 @@ pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             };
         }
     };
-    if crate::app::run(args.shell, args.shell_args, Logger::new(args.log_level)) {
+    let selection = match (args.shell, args.profile) {
+        (Some(program), _) => Selection::Shell(program),
+        (None, Some(id)) => Selection::Profile(id),
+        (None, None) => Selection::Default,
+    };
+    if crate::app::run(selection, args.shell_args, Logger::new(args.log_level)) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

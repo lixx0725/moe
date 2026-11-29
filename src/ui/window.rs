@@ -6,22 +6,20 @@ use std::{cell::RefCell, rc::Rc};
 use super::workspace::WorkspaceView;
 use crate::{
     app::{AppServices, StartedSession},
+    error::{Error, Result},
     interaction::install_keymap,
-    logging::{Field, Kind, Level, Subject},
+    logging::{Field, Kind, Subject},
 };
 
 /// 打开窗口并运行图形事件循环。
-pub(crate) fn run(
-    services: AppServices,
-    first: StartedSession,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn run(services: AppServices, first: StartedSession) -> Result<()> {
     let failure = Rc::new(RefCell::new(None));
     let launch_failure = failure.clone();
     gpui_platform::application().run(move |cx: &mut App| {
         let keybindings = services.keybindings_path();
         if let Some(error) = install_keymap(keybindings.as_deref(), cx) {
-            services.logger.log(
-                Level::Warn,
+            crate::logging::warn!(
+                services.logger,
                 Kind::KeymapLoadFailed,
                 Subject::App,
                 format_args!("Using default shortcuts: {error}"),
@@ -64,7 +62,7 @@ pub(crate) fn run(
         }
     });
     if let Some(error) = failure.take() {
-        Err(error.into())
+        Err(Error::Window(error.into()))
     } else {
         Ok(())
     }

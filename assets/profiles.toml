@@ -1,0 +1,68 @@
+# Moe Shell Profile 配置
+# Moe 首次启动且配置缺失时会生成此文件。使用 Profile 创建会话时会重新读取。
+#   Windows  %APPDATA%\moe\profiles.toml
+#   macOS    ~/Library/Application Support/moe/profiles.toml
+#   Linux    $XDG_CONFIG_HOME/moe/profiles.toml 或 ~/.config/moe/profiles.toml
+# 要启用示例，去掉该段配置行开头的「# 」，再修改程序和目录。
+
+# 普通启动和新建页签使用此 ID。省略时默认使用 system。
+# 要改用下面的 pwsh-work，先启用示例，再写 default_profile = "pwsh-work"。
+default_profile = "system"
+
+# 内置 ID（相应程序存在时可用）
+#   Windows     system、pwsh、windows-powershell、cmd
+#   macOS/Linux system、sh、bash、zsh、fish
+# system 在 Windows 上依次尝试 PowerShell 7、Windows PowerShell、命令提示符。
+# macOS 和 Linux 优先使用账户的登录 Shell。macOS 依次回退到 /bin/zsh 和 /bin/sh，
+# Linux 回退到 /bin/sh。
+# moe --profile pwsh-work 可为首个页签指定模板，与 --shell 互斥。
+# 命令行中 -- 后面的参数追加到本次启动。
+
+# 各字段的用法
+# id       必填且唯一，以小写英文字母开头，只允许小写英文字母、数字、- 和 _。
+# name     可选，页签初始显示名。省略时使用内置名称或自定义 ID，
+#          system 则使用实际启动的 Shell 名称。
+# program  自定义 Profile 必填。使用内置 ID 时可省略并沿用内置程序。
+#          裸程序名从 PATH 查找，带目录的相对路径按 Shell 工作目录解析。
+#          也可写绝对路径。Windows 路径推荐用单引号，反斜杠无需转义。
+# args     可选，按顺序传递的字符串数组，每项是一个参数。省略时沿用默认参数，
+#          args = [] 表示清空默认参数。
+# cwd      可选，目录必须存在。相对路径基于启动 Moe 时的目录，
+#          该目录不可用时回退到用户主目录。省略时直接使用上述目录。
+# env      可选，用 [profiles.env] 配置，只覆盖这一项启动的子进程环境。
+#          值必须用引号写成字符串，例如 MY_FEATURE = "1"。
+
+# 示例 1：覆盖内置 system 的名称，继续由系统选择程序。
+# [[profiles]]
+# id = "system"
+# name = "我的终端"
+# cwd = "."
+
+# 示例 2：Windows PowerShell 7，展示所有 Profile 字段。
+# [[profiles]]
+# id = "pwsh-work"
+# name = "PowerShell 开发终端"
+# program = 'C:\Program Files\PowerShell\7\pwsh.exe'
+# args = ["-NoLogo", "-NoProfile"]
+# cwd = 'C:\Users\YourName'
+# [profiles.env]
+# MOE_ENV = "development"
+# MY_FEATURE = "1"
+
+# 示例 3：macOS 的 Zsh，明确使用空参数列表。
+# [[profiles]]
+# id = "zsh-local"
+# name = "本地 Zsh"
+# program = "/bin/zsh"
+# args = []
+# cwd = "."
+
+# 示例 4：Linux 上从 PATH 查找 Bash，进入项目目录。
+# [[profiles]]
+# id = "bash-work"
+# name = "Bash 开发终端"
+# program = "bash"
+# args = ["-i"]
+# cwd = "./project"
+# [profiles.env]
+# MOE_ENV = "development"

@@ -27,7 +27,7 @@ pwsh -File .\scripts\package-windows.ps1
 
 双击生成的安装包，按当前用户安装。Moe 会出现在开始菜单和「已安装的应用」。开始菜单调用图形入口 `moe.exe`，只打开 Moe 窗口。安装时可选将目录加入用户 PATH，之后在新的 CMD 或 pwsh 中通过 `moe.com` 执行 `moe -h`、`moe --version` 或 `moe --shell pwsh`。
 
-需要升级时，用新版源码打包。关闭所有 Moe 窗口后运行新版安装器，确认版本和更新说明。安装器沿用已有安装目录和上一次的 PATH 选项。相同版本会提示已安装，低版本包无法覆盖高版本。从「已安装的应用」卸载会移除程序、快捷方式和安装器添加的 PATH 条目，用户数据保留。
+需要升级时，用新版源码打包。关闭所有 Moe 窗口后运行新版安装器，确认版本和更新说明。运行与已安装版本相同的安装包时，确认页显示「修复 Moe」，重新写入程序文件。升级和修复都沿用已有安装目录和上一次的 PATH 选项，保留用户配置。低版本包无法覆盖高版本。从「已安装的应用」卸载会移除程序、快捷方式和安装器添加的 PATH 条目，用户数据保留。
 
 ## macOS Apple Silicon
 
@@ -46,7 +46,7 @@ bash scripts/tools/setup-linux.sh
 在生成包的系统或相容的 Debian／Ubuntu 环境中使用包管理器安装：
 
 ```sh
-sudo apt install ./dist/0.0.6/linux-x64/moe_0.0.6_amd64.deb
+sudo apt install ./dist/0.0.7/linux-x64/moe_0.0.7_amd64.deb
 moe --version
 ```
 
@@ -57,6 +57,6 @@ moe --version
 ## 验证与数据
 
 - Windows 可用 `Get-FileHash -Algorithm SHA256 <安装包>` 对照 `SHA256SUMS.txt`。macOS 在产物目录运行 `shasum -a 256 -c SHA256SUMS.txt`，Linux 运行 `sha256sum -c SHA256SUMS.txt`。
-- [Package 工作流](../.github/workflows/package.yml) 从源码 ZIP 开始，覆盖 Windows x64、macOS arm64 和 Ubuntu 24.04 amd64。它调用同一套本地打包脚本，并验证可自动执行的安装、升级、卸载和启动步骤。
+- [Package 工作流](../.github/workflows/package.yml) 从源码 ZIP 开始，覆盖 Windows x64、macOS arm64 和 Ubuntu 24.04 amd64。它调用同一套本地打包脚本，并验证可自动执行的安装、升级、Windows 同版本修复、卸载和启动步骤。
 - 本机打包可使用平台的本地签名方式和工具，无需购买发布者证书、打 tag 或创建 GitHub Release。
 - 安装器保留用户数据。未来的数据格式如果需要手动重置，会在对应版本的更新说明里标出具体文件、目录和操作时机。

@@ -17,7 +17,12 @@ use std::{
 };
 
 use super::{EndReason, Session, SessionEvent, SessionId, SessionUpdate};
-use crate::{app::paths::AppPaths, logging::Logger, shell::Launch};
+use crate::{
+    app::paths::AppPaths,
+    logging::Logger,
+    profile::{Profiles, SessionProfile},
+    shell::Launch,
+};
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
@@ -136,7 +141,11 @@ impl Harness {
 fn fixture() -> Harness {
     let directory = AppPaths::discover().working_directory();
     #[cfg(windows)]
-    let launch = Launch::resolve(None, vec![OsString::from("-NoProfile")], directory);
+    let launch = Launch::resolve(
+        Some(powershell_program()),
+        vec![OsString::from("-NoProfile")],
+        directory,
+    );
     #[cfg(unix)]
     let launch = Launch::resolve(
         Some(PathBuf::from("/bin/sh")),
@@ -156,6 +165,15 @@ fn fixture() -> Harness {
     Harness::start(options)
 }
 
+/// PowerShell 专用测试固定程序，独立于系统默认 Profile 的 CMD 回退。
+#[cfg(windows)]
+fn powershell_program() -> PathBuf {
+    crate::shell::builtin_profile("pwsh")
+        .or_else(|| crate::shell::builtin_profile("windows-powershell"))
+        .expect("测试环境提供 PowerShell")
+        .program
+}
+
 /// 选取当前测试 Shell 对应的命令。
 fn command_for_shell<'a>(windows: &'a str, unix: &'a str) -> &'a str {
     if cfg!(windows) { windows } else { unix }
@@ -165,11 +183,22 @@ fn command_for_shell<'a>(windows: &'a str, unix: &'a str) -> &'a str {
 fn pty_default_shell_executes_and_exits() {
     let directory = AppPaths::discover().working_directory();
     let launch = Launch::resolve(None, Vec::new(), directory).expect("发现平台默认 Shell");
+    #[cfg(windows)]
+    let cmd = launch
+        .program()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"));
     let mut harness = Harness::start(launch.options().expect("构建默认 PTY 参数"));
-    harness.command(command_for_shell(
-        "Write-Host ('moe_' + 'ready')",
-        "printf 'moe_%s\\n' ready",
-    ));
+    #[cfg(windows)]
+    if cmd {
+        harness.command("set MOE_DEFAULT_PROBE=ready");
+        harness.command("echo moe_%MOE_DEFAULT_PROBE%");
+    } else {
+        harness.command("Write-Host ('moe_' + 'ready')");
+    }
+    #[cfg(unix)]
+    harness.command("printf 'moe_%s\\n' ready");
     harness.wait_for("moe_ready");
     harness.command("exit");
     assert!(matches!(harness.wait_for_end(), EndReason::Shell(_)));
@@ -208,14 +237,14 @@ fn pty_explicit_cmd_observes_working_directory_and_startup_arguments() {
 #[test]
 fn pty_explicit_powershell_runs_unicode_startup_command() {
     let directory = shell_working_directory();
-    let default = Launch::resolve(None, Vec::new(), None).expect("发现本机 PowerShell");
-    let edition = if default.program().ends_with("pwsh.exe") {
+    let program = powershell_program();
+    let edition = if program.ends_with("pwsh.exe") {
         "Core"
     } else {
         "Desktop"
     };
     let launch = Launch::resolve(
-        Some(default.program().to_owned()),
+        Some(program),
         [
             "-NoProfile",
             "-Command",
@@ -360,9 +389,10 @@ fn pty_two_sessions_keep_input_scrolling_and_shutdown_independent() {
     let mut first = fixture();
     let mut second = fixture();
     assert_ne!(first.session.id(), second.session.id());
+    // 标记后停在读取输入，避免第一会话的新行或下一次提示符改变回滚偏移。
     first.command(command_for_shell(
-        "1..120 | ForEach-Object { Write-Output $_ }; Write-Host ('moe_' + 'first_history')",
-        r#"i=0; while [ "$i" -lt 120 ]; do echo "$i"; i=$((i + 1)); done; printf 'moe_%s\n' first_history"#,
+        "1..120 | ForEach-Object { Write-Output $_ }; Write-Host -NoNewline ('moe_' + 'first_history'); $null = [Console]::ReadLine()",
+        r#"i=0; while [ "$i" -lt 120 ]; do echo "$i"; i=$((i + 1)); done; printf 'moe_%s' first_history; IFS= read -r line"#,
     ));
     first.wait_for("moe_first_history");
     first.session.scroll(10);
@@ -384,4 +414,37 @@ fn pty_two_sessions_keep_input_scrolling_and_shutdown_independent() {
     ));
     second.wait_for("moe_second_still_alive");
     second.close();
+}
+
+#[test]
+fn pty_profile_applies_arguments_directory_and_environment() {
+    let directory = shell_working_directory();
+    let config_path = directory.path().join("profiles.toml");
+    let (id, args) = if cfg!(windows) {
+        (
+            "system",
+            r#"['-NoProfile', '-Command', 'if ((Test-Path moe-workdir-probe.txt) -and $env:MOE_PROFILE_PROBE -eq "yes") { Write-Host ("moe_" + "profile_ready") }']"#,
+        )
+    } else {
+        (
+            "sh",
+            r#"['-c', 'test -f moe-workdir-probe.txt && test "$MOE_PROFILE_PROBE" = yes && printf "moe_%s\n" profile_ready']"#,
+        )
+    };
+    fs::write(&config_path, format!("default_profile = '{id}'\n[[profiles]]\nid = '{id}'\nargs = {args}\ncwd = '.'\n[profiles.env]\nMOE_PROFILE_PROBE = 'yes'\n"))
+        .expect("写入 Profile 配置");
+    let profiles = Profiles::read(Some(&config_path)).expect("读取 Profile");
+    let SessionProfile {
+        program,
+        args,
+        cwd,
+        env,
+        ..
+    } = profiles
+        .select(None, Some(directory.path().to_owned()))
+        .expect("选择测试 Profile");
+    let launch = Launch::prepare(program, args, Vec::new(), cwd, env).expect("解析启动选项");
+    let mut harness = Harness::start(launch.options().expect("构建 PTY 参数"));
+    assert!(matches!(harness.wait_for_end(), EndReason::Shell(_)));
+    assert!(harness.screen().contains("moe_profile_ready"));
 }

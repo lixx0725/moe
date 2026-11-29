@@ -27,13 +27,18 @@ pub(crate) fn attach_parent_console() {
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
+/// Windows 平台操作返回的错误。
+#[derive(Debug, thiserror::Error)]
+#[error("could not initialize the Windows application: {0}")]
+pub(crate) struct PlatformError(#[from] io::Error);
+
 /// 注册当前终端实例。调用方持有句柄到窗口和会话退出。
-pub(crate) fn hold_installation_guard() -> io::Result<OwnedHandle> {
+pub(crate) fn hold_installation_guard() -> Result<OwnedHandle, PlatformError> {
     let name = wide_name(APP_MUTEX);
     // SAFETY: 名称以 NUL 结尾，空指针选择默认安全属性，进程只持有句柄而不锁定对象。
     let app = unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) };
     if app.is_null() {
-        return Err(io::Error::last_os_error());
+        return Err(io::Error::last_os_error().into());
     }
     // SAFETY: 成功的 CreateMutexW 返回由调用者负责关闭的独立句柄。
     let app = unsafe { OwnedHandle::from_raw_handle(app) };
@@ -44,13 +49,11 @@ pub(crate) fn hold_installation_guard() -> io::Result<OwnedHandle> {
     if !setup.is_null() {
         // SAFETY: 成功的 OpenMutexW 返回了独立句柄。
         drop(unsafe { OwnedHandle::from_raw_handle(setup) });
-        return Err(io::Error::other(
-            "Moe setup is running. Close it and try again.",
-        ));
+        return Err(io::Error::other("Moe setup is running. Close it and try again.").into());
     }
     let error = io::Error::last_os_error();
     if error.raw_os_error() != Some(ERROR_FILE_NOT_FOUND as i32) {
-        return Err(error);
+        return Err(error.into());
     }
 
     Ok(app)

@@ -21,7 +21,18 @@ pub(crate) use lifecycle::EndReason;
 use lifecycle::Lifecycle;
 pub(crate) use pty::SessionEvent;
 use pty::{PtyWorker, TerminalEvents};
-use std::io;
+use std::{io, path::PathBuf};
+
+/// Shell 已解析，但 PTY 或子进程启动失败。
+#[derive(Debug, thiserror::Error)]
+#[error("could not start shell {}: {source}", .program.display())]
+pub(crate) struct StartError {
+    /// 已解析的程序路径。
+    pub(crate) program: PathBuf,
+    /// PTY 或操作系统返回的错误。
+    #[source]
+    pub(crate) source: io::Error,
+}
 
 /// 工作区需要处理的会话变化。
 pub(crate) enum SessionUpdate {
@@ -147,7 +158,8 @@ impl Session {
             )
         };
         if self.logger.enabled(level) {
-            self.logger.log(
+            crate::logging::event!(
+                self.logger,
                 level,
                 kind,
                 self.id.subject(),
@@ -164,8 +176,8 @@ impl Session {
     pub(crate) fn request_close(&mut self) -> bool {
         if self.lifecycle.begin_close(EndReason::Requested) {
             self.worker.shutdown();
-            self.logger.log(
-                Level::Debug,
+            crate::logging::debug!(
+                self.logger,
                 Kind::SessionClosing,
                 self.id.subject(),
                 "Closing the session",
@@ -243,8 +255,7 @@ impl Session {
                 vec![],
             ),
         };
-        self.logger
-            .log(level, kind, self.id.subject(), summary, fields);
+        crate::logging::event!(self.logger, level, kind, self.id.subject(), summary, fields);
     }
 }
 

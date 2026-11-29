@@ -4,9 +4,12 @@
 
 mod app;
 mod cli;
+mod error;
+mod input;
 mod interaction;
 mod logging;
 mod platform;
+mod profile;
 mod session;
 mod shell;
 mod terminal;

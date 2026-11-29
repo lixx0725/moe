@@ -101,7 +101,7 @@ mod tests {
             subject: Subject::Session(4),
             summary: "Could not start Shell".to_owned(),
             fields: vec![
-                Field::path("exe", r"C:\Tools Dir\pwsh.exe"),
+                Field::path("program", r"C:\Tools Dir\pwsh.exe"),
                 Field::signed("os_error", 2),
                 Field::text("shell", "pwsh").in_summary(),
                 Field::cause(&std::io::Error::other("first\nsecond\u{1b}")),
@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(line.lines().count(), 1);
         assert_eq!(
             &line[12..],
-            r#"  ERROR  [Session 4] shell.launch.failed · Could not start Shell (exe="C:\Tools Dir\pwsh.exe" os_error=2 cause="first\nsecond\u{1b}")"#
+            r#"  ERROR  [Session 4] shell.launch.failed · Could not start Shell (program="C:\Tools Dir\pwsh.exe" os_error=2 cause="first\nsecond\u{1b}")"#
         );
     }
 }

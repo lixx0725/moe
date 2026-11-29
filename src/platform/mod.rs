@@ -17,3 +17,11 @@ pub(crate) fn terminal_font() -> &'static str {
         "DejaVu Sans Mono"
     }
 }
+
+/// 将 Windows 不区分大小写的环境键归一，Unix 保留原名。
+pub(crate) fn environment_key(key: &str) -> std::borrow::Cow<'_, str> {
+    #[cfg(windows)]
+    return std::borrow::Cow::Owned(key.to_ascii_uppercase());
+    #[cfg(not(windows))]
+    std::borrow::Cow::Borrowed(key)
+}

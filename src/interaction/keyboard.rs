@@ -1,26 +1,34 @@
 //! 将快捷键分发后余下的终端按键编码为 PTY 输入。
 
 use alacritty_terminal::term::TermMode;
-use gpui::Keystroke;
+use gpui::KeyDownEvent;
 
 use super::{InteractionContext, Scope};
-use crate::terminal::input::{self, TerminalKey};
+use crate::{
+    input::{Key, KeyEvent, Keystroke, Modifiers},
+    terminal::input,
+};
 
-/// 决定是否接收按键，其他按键继续交给原生输入路径。
-pub(crate) fn route_key(stroke: &Keystroke, context: &InteractionContext) -> Option<Vec<u8>> {
-    if context.scope != Scope::Terminal || context.composing {
+/// 将 GPUI 交付的按键适配到项目表示，并为原生文本和 IME 保留提交路径。
+pub(crate) fn route_key(event: &KeyDownEvent, context: &InteractionContext) -> Option<Vec<u8>> {
+    if context.scope != Scope::Terminal || context.composing || event.prefer_character_input {
         return None;
     }
-    let modifiers = stroke.modifiers;
-    if modifiers.platform {
-        return None;
-    }
-    let key = TerminalKey {
-        name: &stroke.key,
-        text: stroke.key_char.as_deref(),
-        shift: modifiers.shift,
-        alt: modifiers.alt,
-        control: modifiers.control,
+    let native = &event.keystroke;
+    let stroke = Keystroke {
+        key: Key::from_name(&native.key),
+        text: native.key_char.as_deref(),
+        modifiers: Modifiers {
+            shift: native.modifiers.shift,
+            alt: native.modifiers.alt,
+            control: native.modifiers.control,
+            platform: native.modifiers.platform,
+        },
+    };
+    let key = if event.is_held {
+        KeyEvent::Repeat(stroke)
+    } else {
+        KeyEvent::Press(stroke)
     };
     input::encode(&key, context.mode.contains(TermMode::APP_CURSOR))
 }
@@ -29,6 +37,14 @@ pub(crate) fn route_key(stroke: &Keystroke, context: &InteractionContext) -> Opt
 mod tests {
     use super::*;
 
+    fn event(key: &'static str) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
     #[test]
     fn normalizes_cursor_keys_and_interrupt_for_the_pty() {
         let context = InteractionContext {
@@ -36,7 +52,7 @@ mod tests {
             composing: false,
             mode: TermMode::APP_CURSOR,
         };
-        let input = |key| route_key(&Keystroke::parse(key).unwrap(), &context);
+        let input = |key| route_key(&event(key), &context);
         assert_eq!(input("up"), Some(b"\x1bOA".to_vec()));
         assert_eq!(input("ctrl-c"), Some(vec![3]));
         assert_eq!(input("ctrl-v"), Some(vec![22]));
@@ -45,7 +61,7 @@ mod tests {
 
     #[test]
     fn focus_and_composition_own_keyboard_input() {
-        let key = Keystroke::parse("enter").unwrap();
+        let key = event("enter");
         let mut context = InteractionContext {
             scope: Scope::Window,
             composing: false,
@@ -57,5 +73,11 @@ mod tests {
         assert_eq!(route_key(&key, &context), None);
         context.composing = false;
         assert_eq!(route_key(&key, &context), Some(vec![b'\r']));
+        let mut alt_gr = event("ctrl-alt-c");
+        alt_gr.prefer_character_input = true;
+        assert_eq!(route_key(&alt_gr, &context), None);
+        let mut held = event("ctrl-c");
+        held.is_held = true;
+        assert_eq!(route_key(&held, &context), Some(vec![3]));
     }
 }

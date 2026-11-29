@@ -3,7 +3,6 @@
 mod tabs;
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, ScrollHandle, Subscription, Window, div, prelude::*,
@@ -13,7 +12,7 @@ use gpui::{
 use crate::{
     app::{AppServices, StartedSession},
     interaction::{Scope, WindowShortcut},
-    logging::{Field, Kind, Level, Subject},
+    logging::{Field, Kind, Subject},
     session::SessionUpdate,
     workspace::{TabDirection, TabId, Workspace},
 };
@@ -69,17 +68,16 @@ impl WorkspaceView {
         if self.workspace.is_closing() {
             return;
         }
-        match self.services.start_session(None, Vec::new()) {
+        match self
+            .services
+            .start_session(crate::profile::Selection::Default, Vec::new())
+        {
             Ok(started) => {
                 self.notice = None;
                 self.attach(started, window, cx);
             }
             Err(error) => {
-                let mut notice = error.summary();
-                if let Some(cause) = error.io_cause() {
-                    let _ = write!(notice, ". {cause}");
-                }
-                self.notice = Some(notice);
+                self.notice = Some(error.to_string());
             }
         }
         cx.notify();
@@ -122,8 +120,8 @@ impl WorkspaceView {
         } else {
             Scope::Window
         };
-        self.services.logger.log(
-            Level::Trace,
+        crate::logging::trace!(
+            self.services.logger,
             Kind::InputFocusChanged,
             Subject::Window,
             "Changed the input focus",
@@ -192,8 +190,8 @@ impl WorkspaceView {
 
     /// 指针直接携带被点中的页签，旧的焦点路径不参与目标解析。
     fn activate_from_tab_bar(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        self.services.logger.log(
-            Level::Trace,
+        crate::logging::trace!(
+            self.services.logger,
             Kind::InputScopeHit,
             Subject::Tab(id.get()),
             "Selected a tab from the tab bar",

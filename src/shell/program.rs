@@ -82,23 +82,68 @@ fn require_executable(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 优先选择 PowerShell 7，其次选择系统自带的 Windows PowerShell。
+/// 根据用户选择发现平台提供的命名 Profile。
+#[cfg(windows)]
+pub(crate) fn builtin_profile(id: &str) -> Option<crate::profile::Builtin> {
+    let (id, name, program) = match id {
+        "pwsh" => ("pwsh", "PowerShell 7", "pwsh.exe"),
+        "windows-powershell" => ("windows-powershell", "Windows PowerShell", "powershell.exe"),
+        "cmd" => ("cmd", "Command Prompt", "cmd.exe"),
+        _ => return None,
+    };
+    let absolute = match id {
+        "pwsh" => {
+            env::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join(r"PowerShell\7\pwsh.exe"))
+        }
+        "windows-powershell" => env::var_os("SystemRoot")
+            .map(|dir| PathBuf::from(dir).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")),
+        "cmd" => env::var_os("SystemRoot").map(|dir| PathBuf::from(dir).join(r"System32\cmd.exe")),
+        _ => unreachable!(),
+    };
+    let program = if id == "pwsh" {
+        resolve(Path::new(program), None)
+            .ok()
+            .or_else(|| absolute.filter(|path| path.is_absolute() && path.is_file()))
+    } else {
+        absolute
+            .filter(|path| path.is_absolute() && path.is_file())
+            .or_else(|| resolve(Path::new(program), None).ok())
+    }?;
+    Some(crate::profile::Builtin {
+        name,
+        program,
+        args: if id == "cmd" { &[] } else { &["-NoLogo"] },
+    })
+}
+
+/// 优先选择 PowerShell 7，之后尝试 Windows PowerShell 和命令提示符。
 #[cfg(windows)]
 pub(super) fn default_shell() -> io::Result<(PathBuf, Vec<&'static str>)> {
-    let mut pwsh = Vec::new();
-    if let Some(path) = env::var_os("PATH") {
-        pwsh.extend(env::split_paths(&path).map(|dir| dir.join("pwsh.exe")));
-    }
-    if let Some(program_files) = env::var_os("ProgramFiles") {
-        pwsh.push(PathBuf::from(program_files).join(r"PowerShell\7\pwsh.exe"));
-    }
-    if let Some(root) = env::var_os("SystemRoot") {
-        pwsh.push(PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
-    }
-    pwsh.into_iter()
-        .find(|path| path.is_absolute() && path.is_file())
-        .map(|program| (program, vec!["-NoLogo"]))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "PowerShell was not found"))
+    ["pwsh", "windows-powershell", "cmd"]
+        .into_iter()
+        .find_map(builtin_profile)
+        .map(|profile| (profile.program, profile.args.to_vec()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no system Shell was found"))
+}
+
+/// 根据 PATH 和系统路径展示当前机器支持的命名 Shell。
+#[cfg(unix)]
+pub(crate) fn builtin_profile(id: &str) -> Option<crate::profile::Builtin> {
+    let (id, name) = match id {
+        "sh" => ("sh", "POSIX Shell"),
+        "bash" => ("bash", "Bash"),
+        "zsh" => ("zsh", "Zsh"),
+        "fish" => ("fish", "Fish"),
+        _ => return None,
+    };
+    let program = resolve(Path::new(id), None)
+        .ok()
+        .or_else(|| resolve(&Path::new("/bin").join(id), None).ok())?;
+    Some(crate::profile::Builtin {
+        name,
+        program,
+        args: &[],
+    })
 }
 
 /// 从账户配置选择 Shell，并按平台顺序回退。

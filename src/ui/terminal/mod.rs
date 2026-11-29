@@ -140,7 +140,7 @@ impl TerminalView {
             composing: !self.marked.is_empty(),
             mode: self.session.mode(),
         };
-        if let Some(bytes) = interaction::route_key(&event.keystroke, &context) {
+        if let Some(bytes) = interaction::route_key(event, &context) {
             self.session.write(bytes);
             cx.stop_propagation();
         }

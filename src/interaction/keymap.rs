@@ -1,6 +1,6 @@
 //! 注册用户可见的动作身份，合并默认键位与用户配置，再交给 GPUI 分发。
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, OperatingSystem};
 use std::{fs, io, path::Path, rc::Rc};
 use thiserror::Error;
 
@@ -122,61 +122,41 @@ struct BindingSpec {
     defaults: &'static [&'static str],
 }
 
-impl BindingSpec {
-    /// 常规功能动作可以在首次加载时由用户重新绑定。
-    const fn configurable(
-        action: ActionId,
-        scope: Scope,
-        defaults: &'static [&'static str],
-    ) -> Self {
-        Self {
-            action,
-            scope,
-            condition: Condition::Ready(None),
-            policy: BindingPolicy::Configurable,
-            defaults,
-        }
-    }
+/// 绑定声明保持紧凑，平台键位与条件匹配由普通代码处理。
+macro_rules! keymap {
+    ($( $action:ident in $scope:ident, $policy:ident, $condition:expr => [$($key:literal),+]; )+) => {
+        &[$(BindingSpec {
+            action: ActionId::$action,
+            scope: Scope::$scope,
+            condition: $condition,
+            policy: BindingPolicy::$policy,
+            defaults: &[$($key),+],
+        }),+]
+    };
 }
 
-const BINDINGS: &[BindingSpec] = &[
-    BindingSpec::configurable(ActionId::TabNew, Scope::Window, &["secondary-shift-t"]),
-    BindingSpec::configurable(
-        ActionId::TabClose,
-        Scope::Window,
-        if cfg!(target_os = "macos") {
-            &["cmd-w"]
-        } else {
-            &["ctrl-shift-w"]
-        },
-    ),
-    BindingSpec::configurable(
-        ActionId::TabSelectNext,
-        Scope::Window,
-        &["ctrl-tab", "ctrl-pagedown"],
-    ),
-    BindingSpec::configurable(
-        ActionId::TabSelectPrevious,
-        Scope::Window,
-        &["ctrl-shift-tab", "ctrl-pageup"],
-    ),
-    BindingSpec::configurable(
-        ActionId::TerminalPaste,
-        Scope::Terminal,
-        if cfg!(target_os = "macos") {
-            &["cmd-v"]
-        } else {
-            &["ctrl-shift-v"]
-        },
-    ),
-    BindingSpec {
-        action: ActionId::DragCancel,
-        scope: Scope::Window,
-        condition: Condition::Dragging,
-        policy: BindingPolicy::Fixed,
-        defaults: &["escape"],
-    },
+const BINDINGS: &[BindingSpec] = keymap! {
+    TabNew in Window, Configurable, Condition::Ready(None) => ["secondary-shift-t"];
+    TabClose in Window, Configurable, Condition::Ready(None) => ["ctrl-shift-w"];
+    TabSelectNext in Window, Configurable, Condition::Ready(None) => ["ctrl-tab", "ctrl-pagedown"];
+    TabSelectPrevious in Window, Configurable, Condition::Ready(None) => ["ctrl-shift-tab", "ctrl-pageup"];
+    TerminalPaste in Terminal, Configurable, Condition::Ready(None) => ["ctrl-shift-v"];
+    DragCancel in Window, Fixed, Condition::Dragging => ["escape"];
+};
+
+/// 仅列出需要覆盖公共默认键的宿主约定。
+const PLATFORM_DEFAULTS: &[(OperatingSystem, ActionId, &[&str])] = &[
+    (OperatingSystem::Mac, ActionId::TabClose, &["cmd-w"]),
+    (OperatingSystem::Mac, ActionId::TerminalPaste, &["cmd-v"]),
 ];
+
+/// 选择平台默认覆盖，用户配置仍由同一套校验和编译逻辑处理。
+fn default_keys(spec: &BindingSpec, os: OperatingSystem) -> &'static [&'static str] {
+    PLATFORM_DEFAULTS
+        .iter()
+        .find(|(platform, action, _)| *platform == os && *action == spec.action)
+        .map_or(spec.defaults, |(_, _, keys)| *keys)
+}
 
 /// 配置无效时使用完整默认表，保留可定位问题的错误信息。
 #[derive(Debug, Error)]
@@ -277,7 +257,7 @@ fn compile(overrides: &toml::Table, cx: &App) -> Result<Vec<KeyBinding>, KeymapE
                 .iter()
                 .map(|key| key.as_str().expect("已验证的键位字符串"))
                 .collect(),
-            None => spec.defaults.to_vec(),
+            None => default_keys(spec, cx.platform_info().os).to_vec(),
         };
         let predicate = Rc::new(spec.condition.predicate(spec.scope));
         for key in keys {
@@ -334,6 +314,27 @@ fn conflicts(old: &ResolvedBinding, new: &ResolvedBinding) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn platform_defaults_keep_common_keys_and_override_native_conventions() {
+        let keys = |action, os| {
+            let spec = BINDINGS.iter().find(|spec| spec.action == action).unwrap();
+            default_keys(spec, os)
+        };
+        assert_eq!(keys(ActionId::TabClose, OperatingSystem::Mac), &["cmd-w"]);
+        assert_eq!(
+            keys(ActionId::TerminalPaste, OperatingSystem::Windows),
+            &["ctrl-shift-v"]
+        );
+        assert_eq!(
+            keys(ActionId::TerminalPaste, OperatingSystem::Mac),
+            &["cmd-v"]
+        );
+        assert_eq!(
+            keys(ActionId::TabSelectNext, OperatingSystem::Linux),
+            &["ctrl-tab", "ctrl-pagedown"]
+        );
+    }
 
     #[test]
     fn configuration_accepts_aliases_and_unbinding_and_rejects_fixed_ids() {

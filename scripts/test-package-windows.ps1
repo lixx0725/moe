@@ -25,12 +25,16 @@ $Package = (Resolve-Path -LiteralPath $Package).Path
 $UpgradePackage = (Resolve-Path -LiteralPath $UpgradePackage).Path
 
 function Invoke-SetupTest {
-    param([string] $Executable, [string[]] $Options = @())
+    param([string] $Executable, [string[]] $Options = @(), [string] $ExpectedLog)
     $log = Join-Path $testRoot ([guid]::NewGuid().ToString('N') + '.log')
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="{0}"' -f $log)) + $Options
     $result = Start-Process -FilePath $Executable -ArgumentList $arguments -Wait -PassThru
     if ($result.ExitCode -ne 0 -and (Test-Path -LiteralPath $log)) {
         Get-Content -LiteralPath $log -Tail 35 | Write-Host
+    }
+    if ($result.ExitCode -eq 0 -and $ExpectedLog -and
+        -not (Select-String -LiteralPath $log -SimpleMatch -Pattern $ExpectedLog -Quiet)) {
+        throw "安装日志没有进入预期流程：$ExpectedLog"
     }
     return $result.ExitCode
 }
@@ -106,7 +110,7 @@ function Assert-InstalledVersion {
 New-Item -ItemType Directory -Path $testRoot, $dataDir -Force | Out-Null
 $uninstaller = Join-Path $installDir 'unins000.exe'
 try {
-    Set-Content -LiteralPath $marker -Value 'keep during upgrade and uninstall'
+    Set-Content -LiteralPath $marker -Value 'keep during upgrade, repair and uninstall'
     if ((Invoke-SetupTest -Executable $Package -Options @(('/DIR="{0}"' -f $installDir), '/TASKS=userpath')) -ne 0) {
         throw '首次安装失败。'
     }
@@ -115,9 +119,16 @@ try {
         throw '覆盖升级失败。'
     }
     Assert-InstalledVersion -Expected $UpgradeVersion
-    if ((Invoke-SetupTest -Executable $Package) -eq 0 -or
-        (Invoke-SetupTest -Executable $UpgradePackage) -eq 0) {
-        throw '安装器未拒绝降级或同版本重复安装。'
+    if ((Invoke-SetupTest -Executable $Package) -eq 0) {
+        throw '安装器未拒绝降级。'
+    }
+    Assert-InstalledVersion -Expected $UpgradeVersion
+
+    # 模拟程序受损，同时验证同版本修复会覆盖旧文件并补回缺失的入口。
+    Set-Content -LiteralPath (Join-Path $installDir 'moe.exe') -Value 'damaged'
+    Remove-Item -LiteralPath (Join-Path $installDir 'moe.com')
+    if ((Invoke-SetupTest -Executable $UpgradePackage -ExpectedLog "Setup mode: repair $UpgradeVersion") -ne 0) {
+        throw '同版本修复失败。'
     }
     Assert-InstalledVersion -Expected $UpgradeVersion
 
@@ -128,7 +139,7 @@ try {
         (Test-Path -LiteralPath $uninstallKey)) {
         throw '卸载失败，或保留了安装器创建的入口。'
     }
-    if ((Get-Content -LiteralPath $marker -Raw).Trim() -cne 'keep during upgrade and uninstall') {
+    if ((Get-Content -LiteralPath $marker -Raw).Trim() -cne 'keep during upgrade, repair and uninstall') {
         throw '安装器更改了测试用户数据。'
     }
 } finally {

@@ -32,6 +32,7 @@ fn help_describes_shell_selection_without_a_display() {
         assert!(output.status.success(), "{output:?}");
         let help = String::from_utf8(output.stdout).expect("帮助输出为 UTF-8");
         assert!(help.contains("--shell"), "{help}");
+        assert!(help.contains("--profile"), "{help}");
         assert!(help.contains("--log-level"), "{help}");
     }
 }
@@ -83,4 +84,18 @@ fn explicit_log_level_shows_app_lifecycle_on_stderr() {
     assert!(lines[0].contains("INFO   [App] app.started"), "{error}");
     assert!(lines[1].contains("shell.launch.failed"), "{error}");
     assert!(lines[2].contains("INFO   [App] app.exited"), "{error}");
+}
+
+#[test]
+fn profile_and_explicit_shell_are_mutually_exclusive() {
+    let output = moe()
+        .args(["--profile", "system", "--shell", "moe-unused-shell"])
+        .output()
+        .expect("运行互斥的 Shell 参数");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("--profile") && error.contains("--shell"),
+        "{error}"
+    );
 }

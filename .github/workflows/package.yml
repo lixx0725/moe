@@ -128,7 +128,7 @@ jobs:
           [IO.File]::WriteAllText($manifest, $manifestText.Replace($line, $replacement))
           [IO.File]::WriteAllText($lock, $lockText.Replace($lockedLine, "name = `"moe`"`n$replacement"))
 
-      - name: Test Windows setup, upgrade and uninstall
+      - name: Test Windows setup, upgrade, repair and uninstall
         if: runner.os == 'Windows'
         working-directory: source package
         shell: pwsh

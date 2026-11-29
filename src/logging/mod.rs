@@ -70,6 +70,8 @@ pub(crate) enum Kind {
     InputFocusChanged,
     /// 无法加载用户快捷键，应用采用内置默认设置。
     KeymapLoadFailed,
+    /// 无法创建首份 Profile 配置，已启动的会话仍可使用。
+    ProfileInitFailed,
     /// 窗口已开始关闭。
     WindowClosing,
 }
@@ -103,6 +105,7 @@ impl Kind {
             Self::InputFocusChanged => ("interaction", "focus.changed"),
             Self::InputScopeHit => ("interaction", "scope.hit"),
             Self::KeymapLoadFailed => ("interaction", "keymap.load.failed"),
+            Self::ProfileInitFailed => ("profile", "init.failed"),
             Self::WindowClosing => ("workspace", "window.closing"),
         };
         EventName { source, name }
@@ -190,10 +193,14 @@ impl Field {
     }
 
     /// 捕获原因链，保留各层错误的顺序。
-    pub(crate) fn cause(error: &dyn Error) -> Self {
+    pub(crate) fn cause(error: &(dyn Error + 'static)) -> Self {
         let mut causes = vec![error.to_string()];
         let mut source = error.source();
         while let Some(error) = source {
+            if error.is::<toml::de::Error>() {
+                // TOML 的 Display 可能包含用户配置原文。
+                break;
+            }
             causes.push(error.to_string());
             source = error.source();
         }
@@ -240,7 +247,7 @@ impl Logger {
     }
 
     /// 记录事件，格式化呈现由输出端完成。
-    pub(crate) fn log(
+    pub(crate) fn emit(
         self,
         level: Level,
         kind: Kind,
@@ -248,15 +255,93 @@ impl Logger {
         summary: impl fmt::Display,
         fields: impl Into<Vec<Field>>,
     ) {
-        if self.enabled(level) {
-            console::write(&Record {
-                time: Local::now(),
-                level,
-                kind,
-                subject,
-                summary: summary.to_string(),
-                fields: fields.into(),
-            });
-        }
+        console::write(&Record {
+            time: Local::now(),
+            level,
+            kind,
+            subject,
+            summary: summary.to_string(),
+            fields: fields.into(),
+        });
     }
+}
+
+/// 先过滤等级，再构造附加字段与文本。
+macro_rules! event {
+    ($logger:expr, $level:expr, $kind:expr, $subject:expr, $summary:expr, $fields:expr $(,)?) => {{
+        let logger = $logger;
+        let level = $level;
+        if logger.enabled(level) {
+            logger.emit(level, $kind, $subject, $summary, $fields);
+        }
+    }};
+}
+
+macro_rules! trace {
+    ($logger:expr, $($fields:tt)*) => {
+        $crate::logging::event!($logger, $crate::logging::Level::Trace, $($fields)*)
+    };
+}
+macro_rules! debug {
+    ($logger:expr, $($fields:tt)*) => {
+        $crate::logging::event!($logger, $crate::logging::Level::Debug, $($fields)*)
+    };
+}
+macro_rules! info {
+    ($logger:expr, $($fields:tt)*) => {
+        $crate::logging::event!($logger, $crate::logging::Level::Info, $($fields)*)
+    };
+}
+macro_rules! warning {
+    ($logger:expr, $($fields:tt)*) => {
+        $crate::logging::event!($logger, $crate::logging::Level::Warn, $($fields)*)
+    };
+}
+macro_rules! error {
+    ($logger:expr, $($fields:tt)*) => {
+        $crate::logging::event!($logger, $crate::logging::Level::Error, $($fields)*)
+    };
+}
+
+pub(crate) use {debug, error, event, info, trace, warning as warn};
+
+/// 为 Shell 选择事件生成跨平台的程序路径与可选 Profile 字段。
+pub(crate) fn launch_fields(profile: Option<&str>, program: &std::path::Path) -> Vec<Field> {
+    let mut fields = vec![Field::path("program", program)];
+    fields.extend(profile.map(|id| Field::text("profile_id", id.to_owned())));
+    fields
+}
+
+/// 汇总失败时已知的程序、Profile 与系统错误号。
+pub(crate) fn launch_failure_fields(error: &crate::error::Error) -> Vec<Field> {
+    use crate::{error::Error as AppError, profile::ProfileError};
+    let (profile, operation) = match error {
+        AppError::ProfileLaunch { id, source } => (Some(id), source.as_ref()),
+        AppError::Profile(
+            ProfileError::Invalid { id, .. }
+            | ProfileError::NotFound(id)
+            | ProfileError::WorkingDirectory { id, .. },
+        ) => (Some(id), error),
+        _ => (None, error),
+    };
+    let program = match operation {
+        AppError::Session(error) => Some(error.program.as_path()),
+        AppError::Shell(error) => error.program(),
+        _ => None,
+    };
+    let os_error =
+        std::iter::successors(error.source(), |&cause| cause.source()).find_map(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error)
+        });
+    [
+        profile.map(|id| Field::text("profile_id", id.clone())),
+        program.map(|path| Field::path("program", path)),
+        os_error.map(|code| Field::signed("os_error", code)),
+        Some(Field::cause(error).in_summary()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
