@@ -75,7 +75,8 @@ impl AppServices {
         Ok(profiles
             .candidate_ids()
             .filter_map(|id| {
-                let (id, name, launch) = self.prepare_profile(&profiles, Some(id), Vec::new()).ok()?;
+                let (id, name, launch) =
+                    self.prepare_profile(&profiles, Some(id), Vec::new()).ok()?;
                 launch.options().ok()?;
                 Some(ProfileChoice {
                     id,

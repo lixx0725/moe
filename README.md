@@ -113,6 +113,8 @@ MOE_ENV = "development"
 
 ## 开发和验证
 
+动作注册集中在 [`src/interaction/actions/`](src/interaction/actions/)，按业务域分文件。每条记录声明稳定 ID、作用域、生效条件和改键权限。新增动作后，在 `assets/keymap.toml` 为该 ID 配置默认键位。
+
 ```text
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings

@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::{
     app::{AppServices, StartedSession},
-    interaction::{Scope, WindowShortcut},
+    interaction::{CancelDrag, OpenProfilePicker, Scope, TabShortcut},
     logging::{Field, Kind, Subject},
     profile::Selection,
     session::SessionUpdate,
@@ -159,25 +159,16 @@ impl WorkspaceView {
         window.focus(&focus, cx);
     }
 
-    /// 窗口动作根据当前布局解析目标，随后复用与鼠标入口相同的操作。
-    fn window_action(
-        &mut self,
-        action: &WindowShortcut,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// 页签动作根据当前布局解析目标，随后复用与鼠标入口相同的操作。
+    fn tab_action(&mut self, action: &TabShortcut, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            WindowShortcut::NewTab => self.open(Selection::Default, window, cx),
-            WindowShortcut::OpenProfilePicker => self.open_profile_picker(window, cx),
-            WindowShortcut::CloseActiveTab => {
+            TabShortcut::NewTab => self.open(Selection::Default, window, cx),
+            TabShortcut::CloseActiveTab => {
                 if let Some(id) = self.workspace.active() {
                     self.close(id, window, cx);
                 }
             }
-            WindowShortcut::SelectTab(direction) => self.select_relative(*direction, window, cx),
-            WindowShortcut::CancelDrag => {
-                cx.stop_active_drag(window);
-            }
+            TabShortcut::SelectTab(direction) => self.select_relative(*direction, window, cx),
         }
     }
 
@@ -319,7 +310,13 @@ impl Render for WorkspaceView {
             .id("workspace")
             .track_focus(&self.focus)
             .key_context(keys)
-            .on_action(cx.listener(Self::window_action))
+            .on_action(cx.listener(Self::tab_action))
+            .on_action(cx.listener(|view, _: &OpenProfilePicker, window, cx| {
+                view.open_profile_picker(window, cx);
+            }))
+            .on_action(|_: &CancelDrag, window, cx| {
+                cx.stop_active_drag(window);
+            })
             .size_full()
             .relative()
             .flex()
