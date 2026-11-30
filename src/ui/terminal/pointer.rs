@@ -50,7 +50,10 @@ pub(super) struct PointerState {
 
 impl TerminalView {
     /// 安装终端区域的滚轮和鼠标监听。页签栏有自己的命中范围。
-    pub(super) fn bind_pointer(mut element: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn bind_pointer(
+        mut element: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             element = element
                 .on_mouse_down(button, cx.listener(Self::mouse_down))
@@ -174,12 +177,14 @@ impl TerminalView {
             return;
         };
         let mode = self.session.mode();
-        let local =
-            event.modifiers.shift || !self.session.is_running() || self.session.display_offset() > 0;
+        let local = event.modifiers.shift
+            || !self.session.is_running()
+            || self.session.display_offset() > 0;
         match route_press(mode, local) {
             PressTarget::Local if event.button == MouseButton::Left => {
                 let (point, side) = self.selection_at(event.position);
-                self.session.change_selection(SelectionChange::Begin(point, side));
+                self.session
+                    .change_selection(SelectionChange::Begin(point, side));
                 self.pointer.press = Some(Press::Selection);
                 cx.notify();
                 cx.stop_propagation();
@@ -235,7 +240,10 @@ impl TerminalView {
     /// 更新末端并请求重绘，网格失效时等待下一次按下。
     fn extend_selection(&self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let (point, side) = self.selection_at(position);
-        if self.session.change_selection(SelectionChange::Extend(point, side)) {
+        if self
+            .session
+            .change_selection(SelectionChange::Extend(point, side))
+        {
             cx.notify();
         }
     }

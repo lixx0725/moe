@@ -46,7 +46,7 @@ bash scripts/tools/setup-linux.sh
 在生成包的系统或相容的 Debian／Ubuntu 环境中使用包管理器安装：
 
 ```sh
-sudo apt install ./dist/0.0.8/linux-x64/moe_0.0.8_amd64.deb
+sudo apt install ./dist/0.0.9/linux-x64/moe_0.0.9_amd64.deb
 moe --version
 ```
 

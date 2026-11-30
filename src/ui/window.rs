@@ -16,14 +16,14 @@ pub(crate) fn run(services: AppServices, first: StartedSession) -> Result<()> {
     let failure = Rc::new(RefCell::new(None));
     let launch_failure = failure.clone();
     gpui_platform::application().run(move |cx: &mut App| {
-        let keybindings = services.keybindings_path();
-        if let Some(error) = install_keymap(keybindings.as_deref(), cx) {
+        let keymap = services.keymap_path();
+        if let Some(error) = install_keymap(keymap.as_deref(), cx) {
             crate::logging::warn!(
                 services.logger,
                 Kind::KeymapLoadFailed,
                 Subject::App,
                 format_args!("Using default shortcuts: {error}"),
-                keybindings
+                keymap
                     .iter()
                     .map(|path| Field::path("config", path))
                     .collect::<Vec<_>>(),

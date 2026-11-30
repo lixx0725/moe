@@ -11,7 +11,7 @@ use std::{
 };
 use thiserror::Error;
 
-pub(crate) use program::builtin_profile;
+pub(crate) use program::{BUILTIN_PROFILE_IDS, builtin_profile};
 
 /// 解析或启动 Shell 时可以报告给用户的错误。
 #[derive(Debug, Error)]

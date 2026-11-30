@@ -11,6 +11,8 @@ pub(crate) enum Scope {
     TabBar,
     /// 当前活动会话的终端正文。
     Terminal,
+    /// 正在接收焦点的选择器。
+    Picker,
 }
 
 impl Scope {
@@ -20,6 +22,7 @@ impl Scope {
             Self::Window => "window",
             Self::TabBar => "tab_bar",
             Self::Terminal => "terminal",
+            Self::Picker => "picker",
         }
     }
 

@@ -1,5 +1,6 @@
 //! 连接工作区的布局模型、页签栏和独立的终端组件。
 
+mod profile_picker;
 mod tabs;
 
 use std::collections::HashMap;
@@ -13,10 +14,12 @@ use crate::{
     app::{AppServices, StartedSession},
     interaction::{Scope, WindowShortcut},
     logging::{Field, Kind, Subject},
+    profile::Selection,
     session::SessionUpdate,
     workspace::{TabDirection, TabId, Workspace},
 };
 
+use self::profile_picker::ProfilePicker;
 use super::terminal::TerminalView;
 
 /// 一个页签在当前窗口中的呈现和事件订阅。
@@ -41,6 +44,8 @@ pub(super) struct WorkspaceView {
     tabs_scroll: ScrollHandle,
     /// 最近一次新建失败，显示在窗口内，便于从图形入口发现。
     notice: Option<String>,
+    /// 页签栏打开的单选浮层，其焦点独立于活动终端。
+    profile_picker: Option<ProfilePicker>,
 }
 
 impl WorkspaceView {
@@ -58,20 +63,18 @@ impl WorkspaceView {
             services,
             tabs_scroll: ScrollHandle::new(),
             notice: None,
+            profile_picker: None,
         };
         view.attach(first, window, cx);
         view
     }
 
-    /// 创建默认 Shell，沿用本窗口启动时确定的工作目录。
-    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 用默认或显式选择创建新页签，复用 CLI 的启动规则。
+    fn open(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.is_closing() {
             return;
         }
-        match self
-            .services
-            .start_session(crate::profile::Selection::Default, Vec::new())
-        {
+        match self.services.start_session(selection, Vec::new()) {
             Ok(started) => {
                 self.notice = None;
                 self.attach(started, window, cx);
@@ -130,20 +133,30 @@ impl WorkspaceView {
         if let Some(old) = previous.and_then(|id| self.views.get(&id)) {
             old.terminal.update(cx, |view, _| view.deactivate());
         }
-        if let Some(current) = active.and_then(|id| self.views.get(&id)) {
-            let focus = current.terminal.read(cx).focus_handle();
-            window.focus(&focus, cx);
-            if let Some(index) = self
-                .workspace
-                .tabs()
-                .iter()
-                .position(|tab| Some(tab.id) == active)
-            {
-                self.tabs_scroll.scroll_to_item(index);
-            }
-        } else {
-            window.focus(&self.focus, cx);
+        if self.profile_picker.is_none() {
+            self.focus_active(window, cx);
         }
+        if let Some(index) = self
+            .workspace
+            .tabs()
+            .iter()
+            .position(|tab| Some(tab.id) == active)
+        {
+            self.tabs_scroll.scroll_to_item(index);
+        }
+    }
+
+    /// 将焦点交还当前活动终端，活动页签结束时回退至窗口。
+    fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self
+            .workspace
+            .active()
+            .and_then(|id| self.views.get(&id))
+            .map_or_else(
+                || self.focus.clone(),
+                |view| view.terminal.read(cx).focus_handle(),
+            );
+        window.focus(&focus, cx);
     }
 
     /// 窗口动作根据当前布局解析目标，随后复用与鼠标入口相同的操作。
@@ -154,7 +167,8 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            WindowShortcut::NewTab => self.open(window, cx),
+            WindowShortcut::NewTab => self.open(Selection::Default, window, cx),
+            WindowShortcut::OpenProfilePicker => self.open_profile_picker(window, cx),
             WindowShortcut::CloseActiveTab => {
                 if let Some(id) = self.workspace.active() {
                     self.close(id, window, cx);
@@ -215,6 +229,7 @@ impl WorkspaceView {
     /// 统一关窗请求，仍有 PTY 待回收时保留窗口及事件循环。
     pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         cx.stop_active_drag(window);
+        self.profile_picker = None;
         let previous = self.workspace.active();
         self.workspace.close_window();
         self.selection_changed(previous, window, cx);
@@ -285,7 +300,7 @@ impl WorkspaceView {
 }
 
 impl Render for WorkspaceView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.workspace.active();
         let failure = self
             .workspace
@@ -297,12 +312,16 @@ impl Render for WorkspaceView {
         if cx.has_active_drag() {
             keys.add("dragging");
         }
+        if self.profile_picker.is_some() {
+            keys.add("picker_open");
+        }
         div()
             .id("workspace")
             .track_focus(&self.focus)
             .key_context(keys)
             .on_action(cx.listener(Self::window_action))
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(0x17191e))
@@ -323,5 +342,8 @@ impl Render for WorkspaceView {
                 active.and_then(|id| self.views.get(&id)),
                 |container, view| container.child(view.terminal.clone()),
             ))
+            .when_some(self.profile_picker.as_ref(), |view, picker| {
+                view.child(self.profile_picker_overlay(picker, window.viewport_size(), cx))
+            })
     }
 }

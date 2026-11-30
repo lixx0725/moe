@@ -57,7 +57,9 @@ impl<L: EventListener> Screen<L> {
     pub(crate) fn change_selection(&self, change: SelectionChange) -> bool {
         let mut term = self.inner.lock();
         let (cell, side) = match change {
-            SelectionChange::Begin(cell, side) | SelectionChange::Extend(cell, side) => (cell, side),
+            SelectionChange::Begin(cell, side) | SelectionChange::Extend(cell, side) => {
+                (cell, side)
+            }
             SelectionChange::Clear => return term.selection.take().is_some(),
         };
         let grid = term.grid();

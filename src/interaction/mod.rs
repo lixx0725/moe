@@ -7,5 +7,5 @@ mod pointer;
 
 pub(crate) use context::{InteractionContext, Scope};
 pub(crate) use keyboard::route_key;
-pub(crate) use keymap::{TerminalShortcut, WindowShortcut, install_keymap};
+pub(crate) use keymap::{PickerShortcut, TerminalShortcut, WindowShortcut, install_keymap};
 pub(crate) use pointer::{PressTarget, WheelTarget, route_press, route_wheel};

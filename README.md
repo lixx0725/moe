@@ -77,6 +77,8 @@ MOE_ENV = "development"
 
 点击 `+` 使用配置中的默认 Profile 启动会话。命令行指定的 Shell、Profile 和参数用在首个页签。点击页签即可切换，后台命令继续运行。拖动页签标题可以在当前窗口中重排，插入标记显示落点，按 `Esc` 取消拖拽。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
 
+点击 `+` 旁的 `⌄`，或者触发 `profile.picker.open`，可以从当前可用的内置与自定义 Shell Profile 中选择一个。上下键移动高亮，按 `Enter` 或点击列表项打开新页签。按 `Esc` 或点击列表外关闭，焦点回到当前终端。列表在每次打开时重新读取 `profiles.toml`。
+
 在终端输出中左键拖拽可选中文本，历史输出也可以选择。启用了鼠标上报的程序接收普通拖拽，按住 `Shift` 开始拖拽可使用 Moe 的选区。
 
 可以用持续运行的命令验证。Windows 运行 `ping -t 127.0.0.1`，macOS 或 Linux 运行 `ping 127.0.0.1`。拖选一行输出，按 `Ctrl+C` 后把剪贴板粘贴到其他应用，确认命令仍在运行。回到 Moe，按 `Esc` 清除选区，再按 `Ctrl+C` 停止命令。
@@ -92,17 +94,18 @@ MOE_ENV = "development"
 | `terminal.paste` | `Ctrl+Shift+V` | `Cmd+V` |
 | `terminal.copy`（有选区） | `Ctrl+C` | `Ctrl+C` 或 `Cmd+C` |
 | `terminal.selection.clear`（有选区） | `Esc` | `Esc` |
+| `profile.picker.open` | `Ctrl+Alt+P` | `Cmd+Option+P` |
 
-在用户配置目录的 `moe/keybindings.toml` 写入要覆盖的动作，重启后生效。配置目录在 Windows 通常是 `%APPDATA%`，Linux 是 `$XDG_CONFIG_HOME` 或 `~/.config`，macOS 是 `~/Library/Application Support`。
+默认键表在 [`assets/keymap.toml`](assets/keymap.toml)。在用户配置目录的 `moe/keymap.toml` 写入要覆盖的动作，重启后生效。新版文件缺失时读取原有的 `moe/keybindings.toml`。配置目录在 Windows 通常是 `%APPDATA%`，Linux 是 `$XDG_CONFIG_HOME` 或 `~/.config`，macOS 是 `~/Library/Application Support`。
 
 ```toml
 [bindings]
-"tab.select.next" = ["ctrl-tab", "alt-right"]
-"tab.select.previous" = ["ctrl-shift-tab", "alt-left"]
-"terminal.paste" = ["ctrl-shift-v"]
+"tab.select.next" = ["control-tab", "alt-right"]
+"tab.select.previous" = ["control-shift-tab", "alt-left"]
+"terminal.copy" = ["primary-shift-c", "primary-c", "control-c"]
 ```
 
-每个数组替换该动作的可修改默认键位，`[]` 清除这些键位。数组中的每个字符串是独立键位，空格分隔的是同一条多步序列。修饰键 `secondary` 在 macOS 表示 Command，在 Windows/Linux 表示 Ctrl。用户键位优先于同一作用域的普通默认键位，互相冲突的用户键位会报告错误并采用默认表。拖拽期间的 `Esc` 是固定绑定。终端正文里，未被快捷键接管的 `Ctrl+C` 和 `Ctrl+V` 仍会送入会话。
+每个数组替换该动作的可修改默认键位，`[]` 清除这些键位。数组中的每个字符串是独立键位，空格分隔的是同一条多步序列。`primary` 在 macOS 表示 Command，在 Windows/Linux 表示 Ctrl。`control` 始终表示实体 Control，`alt` 在 macOS 表示 Option。旧拼法 `secondary` 和 `ctrl` 仍能读取。用户键位优先于同一作用域的普通默认键位，互相冲突的用户键位会报告错误并采用默认表。拖拽的 `Esc` 和 Picker 内的上下键、`Enter`、`Esc` 是固定绑定。终端正文里，未被快捷键接管的 `Ctrl+C` 和 `Ctrl+V` 仍会送入会话。
 
 ## 查看诊断日志
 

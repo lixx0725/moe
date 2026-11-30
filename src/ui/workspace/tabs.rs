@@ -5,6 +5,7 @@ use gpui::{Context, EntityId, IntoElement, Render, Window, div, prelude::*, px, 
 use super::WorkspaceView;
 use crate::{
     interaction::Scope,
+    profile::Selection,
     workspace::{DropSide, TabId},
 };
 
@@ -149,16 +150,42 @@ impl WorkspaceView {
             .when(!self.workspace.is_closing(), |view| {
                 view.child(
                     div()
-                        .id("new-tab")
                         .flex()
-                        .justify_center()
+                        .flex_shrink_0()
                         .items_center()
-                        .size(px(27.))
                         .rounded(px(5.))
-                        .cursor_pointer()
-                        .child("+")
-                        .hover(|style| style.bg(rgb(0x3d4351)))
-                        .on_click(cx.listener(|view, _, window, cx| view.open(window, cx))),
+                        .bg(rgb(0x282c35))
+                        .child(
+                            div()
+                                .id("new-tab")
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .size(px(27.))
+                                .rounded(px(5.))
+                                .cursor_pointer()
+                                .child("+")
+                                .hover(|style| style.bg(rgb(0x3d4351)))
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.open(Selection::Default, window, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("open-profile-picker")
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .h(px(27.))
+                                .w(px(23.))
+                                .rounded(px(5.))
+                                .cursor_pointer()
+                                .child("⌄")
+                                .hover(|style| style.bg(rgb(0x3d4351)))
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.open_profile_picker(window, cx);
+                                })),
+                        ),
                 )
             })
     }

@@ -1,0 +1,26 @@
+# Moe 默认快捷键。用户只需在同配置目录的 keymap.toml 写要覆盖的 [bindings] 项。
+# primary 表示平台主修饰键，Windows/Linux 为 Ctrl，macOS 为 Command。
+# control 表示实体 Control；alt 在 macOS 对应 Option。空格连接多步键序列。
+# 数组里的每一项是一个替代键位。用户可用 [] 解绑可修改动作。
+
+[bindings]
+"tab.new" = ["primary-shift-t"]
+"tab.close" = ["primary-shift-w"]
+"tab.select.next" = ["control-tab", "control-pagedown"]
+"tab.select.previous" = ["control-shift-tab", "control-pageup"]
+"terminal.paste" = ["primary-shift-v"]
+"terminal.copy" = ["primary-c", "control-c"]
+"terminal.selection.clear" = ["escape"]
+"profile.picker.open" = ["primary-alt-p"]
+
+# 固定键位在拖拽或选择器持有焦点时生效。
+"interaction.drag.cancel" = ["escape"]
+"picker.select.next" = ["down"]
+"picker.select.previous" = ["up"]
+"picker.confirm" = ["enter"]
+"picker.cancel" = ["escape"]
+
+# 仅覆盖与通用键位不同的平台默认值。
+[platform.macos.bindings]
+"tab.close" = ["primary-w"]
+"terminal.paste" = ["primary-v"]

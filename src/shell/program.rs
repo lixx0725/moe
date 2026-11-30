@@ -82,6 +82,13 @@ fn require_executable(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// 当前平台提供的命名 Profile，Windows 也按这份顺序选择系统 Shell。
+#[cfg(windows)]
+pub(crate) const BUILTIN_PROFILE_IDS: &[&str] = &["pwsh", "windows-powershell", "cmd"];
+/// Unix 平台提供的命名 Profile。
+#[cfg(unix)]
+pub(crate) const BUILTIN_PROFILE_IDS: &[&str] = &["sh", "bash", "zsh", "fish"];
+
 /// 根据用户选择发现平台提供的命名 Profile。
 #[cfg(windows)]
 pub(crate) fn builtin_profile(id: &str) -> Option<crate::profile::Builtin> {
@@ -119,8 +126,9 @@ pub(crate) fn builtin_profile(id: &str) -> Option<crate::profile::Builtin> {
 /// 优先选择 PowerShell 7，之后尝试 Windows PowerShell 和命令提示符。
 #[cfg(windows)]
 pub(super) fn default_shell() -> io::Result<(PathBuf, Vec<&'static str>)> {
-    ["pwsh", "windows-powershell", "cmd"]
-        .into_iter()
+    BUILTIN_PROFILE_IDS
+        .iter()
+        .copied()
         .find_map(builtin_profile)
         .map(|profile| (profile.program, profile.args.to_vec()))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no system Shell was found"))

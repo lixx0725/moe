@@ -55,7 +55,10 @@ mod tests {
             WheelTarget::AlternateScreen
         ));
         let mouse = alternate | TermMode::MOUSE_REPORT_CLICK;
-        assert!(matches!(route_press(mouse, false), PressTarget::MouseReport));
+        assert!(matches!(
+            route_press(mouse, false),
+            PressTarget::MouseReport
+        ));
         assert!(matches!(route_press(mouse, true), PressTarget::Local));
         assert!(matches!(
             route_wheel(mouse, false),

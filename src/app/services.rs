@@ -4,7 +4,7 @@ use super::paths::AppPaths;
 use crate::{
     error::{Error, Result},
     logging::{Field, Kind, Logger, Subject, debug, error, info, warn},
-    profile::{Profiles, Selection, SessionProfile},
+    profile::{ProfileChoice, Profiles, Selection, SessionProfile},
     session::{Session, SessionEvent, SessionId, StartError},
     shell::{Launch, LaunchError},
 };
@@ -38,12 +38,12 @@ impl AppServices {
         }
     }
 
-    /// 当前版本的用户快捷键文件。旧版 keymap.toml 保留原有含义。
-    pub(crate) fn keybindings_path(&self) -> Option<PathBuf> {
+    /// 用户快捷键与其他配置文件位于同一目录。
+    pub(crate) fn keymap_path(&self) -> Option<PathBuf> {
         self.paths
             .config_dir
             .as_ref()
-            .map(|directory| directory.join("keybindings.toml"))
+            .map(|directory| directory.join("keymap.toml"))
     }
 
     /// 读写共用同一个用户配置路径。
@@ -67,6 +67,27 @@ impl AppServices {
                 [Field::path("config", path), Field::cause(&cause)]
             );
         }
+    }
+
+    /// 枚举当前可解析的启动项，采用与实际启动相同的路径和 Profile 规则。
+    pub(crate) fn profile_choices(&self) -> Result<Vec<ProfileChoice>> {
+        let profiles = self.read_profiles()?;
+        Ok(profiles
+            .candidate_ids()
+            .filter_map(|id| {
+                let (id, name, launch) = self.prepare_profile(&profiles, Some(id), Vec::new()).ok()?;
+                launch.options().ok()?;
+                Some(ProfileChoice {
+                    id,
+                    name: name.unwrap_or_else(|| "System Shell".to_owned()),
+                })
+            })
+            .collect())
+    }
+
+    /// 每次打开选择器或启动会话时读取最新的用户配置。
+    fn read_profiles(&self) -> Result<Profiles> {
+        Ok(Profiles::read(self.profiles_path().as_deref())?)
     }
 
     /// 启动首个或后续 Shell。每个请求获得独立的会话编号。
@@ -114,25 +135,32 @@ impl AppServices {
                     Selection::Profile(id) => Some(id.as_str()),
                     _ => None,
                 };
-                let path = self.profiles_path();
-                let profiles = Profiles::read(path.as_deref())?;
-                let SessionProfile {
-                    id: profile,
-                    name,
-                    program,
-                    args: defaults,
-                    cwd,
-                    env,
-                } = profiles.select(requested, self.paths.working_directory())?;
-                self.start(
-                    id,
-                    Some(&profile),
-                    name,
-                    Launch::prepare(program, defaults, args, cwd, env),
-                )
-                .map_err(|error| error.for_profile(profile))
+                let profiles = self.read_profiles()?;
+                let (profile, name, launch) = self.prepare_profile(&profiles, requested, args)?;
+                self.start(id, Some(&profile), name, Ok(launch))
+                    .map_err(|error| error.for_profile(profile))
             }
         }
+    }
+
+    /// 合并 Profile 的设置并解析程序路径，不启动子进程。
+    fn prepare_profile(
+        &self,
+        profiles: &Profiles,
+        requested: Option<&str>,
+        args: Vec<OsString>,
+    ) -> Result<(String, Option<String>, Launch)> {
+        let SessionProfile {
+            id,
+            name,
+            program,
+            args: defaults,
+            cwd,
+            env,
+        } = profiles.select(requested, self.paths.working_directory())?;
+        let launch = Launch::prepare(program, defaults, args, cwd, env)
+            .map_err(|error| Error::from(error).for_profile(id.clone()))?;
+        Ok((id, name, launch))
     }
 
     /// 启动已选择的程序，并集中生成会话诊断字段。

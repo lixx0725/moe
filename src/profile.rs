@@ -124,6 +124,14 @@ pub(crate) struct SessionProfile {
     pub(crate) env: BTreeMap<String, String>,
 }
 
+/// 选择器中一条可启动的 Shell Profile。
+pub(crate) struct ProfileChoice {
+    /// 确认时提交的稳定 ID。
+    pub(crate) id: String,
+    /// 列表显示名。
+    pub(crate) name: String,
+}
+
 impl Profiles {
     /// 用同目录临时文件发布首份配置，保留其他实例或用户已经创建的文件。
     pub(crate) fn create_default(path: &Path) -> io::Result<()> {
@@ -227,6 +235,15 @@ impl Profiles {
             }
         }
         Ok(config)
+    }
+
+    /// 按系统、内置和用户配置的顺序枚举候选，覆盖项共享原有 ID。
+    pub(crate) fn candidate_ids(&self) -> impl Iterator<Item = &str> {
+        let mut seen = BTreeSet::new();
+        std::iter::once(SYSTEM)
+            .chain(crate::shell::BUILTIN_PROFILE_IDS.iter().copied())
+            .chain(self.profiles.iter().map(|profile| profile.id.as_str()))
+            .filter(move |id| seen.insert(*id))
     }
 
     /// 将显示名、显式字段与当前平台可用的内置项合并。

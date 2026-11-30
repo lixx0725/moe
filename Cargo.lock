@@ -3103,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "moe"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "alacritty_terminal",
  "chrono",
