@@ -3,6 +3,8 @@
 use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
     event_loop::{EventLoop, EventLoopSender, Msg},
+    grid::Grid,
+    term::{TermMode, cell::Cell},
     tty::{self, Options},
 };
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -15,12 +17,17 @@ use std::{
     thread,
 };
 
-use crate::terminal::Screen;
+use crate::{
+    shell::DraftEvent,
+    terminal::{PromptAnchor, Screen},
+};
 
 /// PTY 交给会话处理的事件。
 pub(crate) enum SessionEvent {
     /// 终端输出、协议请求或 Shell 状态变化。
     Terminal(Event),
+    /// 在解析器中已识别的受管 Shell 报告，包含当时的提示符位置。
+    Draft(DraftEvent, Option<PromptAnchor>),
     /// 工作线程已结束，且 PTY 已释放。
     WorkerStopped {
         /// Alacritty 工作线程是否因 panic 退出。
@@ -35,16 +42,19 @@ pub(crate) struct TerminalEvents {
     sender: UnboundedSender<SessionEvent>,
     /// 是否已有重绘提醒排队。
     redraw_pending: Arc<AtomicBool>,
+    /// 此会话中允许接管命令编辑的报告前缀。
+    draft_prefix: Option<Arc<str>>,
 }
 
 impl TerminalEvents {
     /// 创建发送端和供工作区订阅的接收端。
-    pub(super) fn channel() -> (Self, UnboundedReceiver<SessionEvent>) {
+    pub(super) fn channel(draft_prefix: Option<&str>) -> (Self, UnboundedReceiver<SessionEvent>) {
         let (sender, receiver) = unbounded();
         (
             Self {
                 sender,
                 redraw_pending: Arc::default(),
+                draft_prefix: draft_prefix.map(Arc::from),
             },
             receiver,
         )
@@ -56,6 +66,23 @@ impl TerminalEvents {
     }
 }
 impl EventListener for TerminalEvents {
+    fn window_title_report(&self, title: &str, grid: &mut Grid<Cell>, mode: TermMode) -> bool {
+        let Some(event) = self
+            .draft_prefix
+            .as_deref()
+            .and_then(|prefix| DraftEvent::parse(prefix, title))
+        else {
+            return false;
+        };
+        let anchor = (matches!(event, DraftEvent::Ready | DraftEvent::ReadyAfterRun(..))
+            && !mode.contains(TermMode::ALT_SCREEN))
+        .then(|| PromptAnchor::capture(grid));
+        let _ = self
+            .sender
+            .unbounded_send(SessionEvent::Draft(event, anchor));
+        true
+    }
+
     fn send_event(&self, event: Event) {
         // 合并绘制提醒，保留退出和协议回复的顺序。
         if matches!(event, Event::Wakeup) && self.redraw_pending.swap(true, Ordering::Relaxed) {

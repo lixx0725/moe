@@ -29,6 +29,8 @@ default_profile = "system"
 #          args = [] 表示清空默认参数。
 # cwd      可选，目录必须存在。相对路径基于启动 Moe 时的目录，
 #          该目录不可用时回退到用户主目录。省略时直接使用上述目录。
+# draft    可选，受支持的交互式 PowerShell 7 默认使用多行 Draft。
+#          写 draft = false 改用 Shell 的原生编辑器。
 # env      可选，用 [profiles.env] 配置，只覆盖这一项启动的子进程环境。
 #          值必须用引号写成字符串，例如 MY_FEATURE = "1"。
 
@@ -45,6 +47,7 @@ default_profile = "system"
 # program = 'C:\Program Files\PowerShell\7\pwsh.exe'
 # args = ["-NoLogo", "-NoProfile"]
 # cwd = 'C:\Users\YourName'
+# draft = true
 # [profiles.env]
 # MOE_ENV = "development"
 # MY_FEATURE = "1"

@@ -1,13 +1,41 @@
 //! 将快捷键分发后余下的终端按键编码为 PTY 输入。
 
 use alacritty_terminal::term::TermMode;
-use gpui::KeyDownEvent;
+use gpui::{App, KeyDownEvent, Window};
 
-use super::{InteractionContext, Scope};
+use super::{DraftShortcut, InteractionContext, Scope};
 use crate::{
     input::{Key, KeyEvent, Keystroke, Modifiers},
     terminal::input,
 };
+
+/// 原生后端把回车标为文本优先时，按当前焦点和键表恢复草稿动作。
+pub(crate) fn draft_action_for_text_input(
+    event: &KeyDownEvent,
+    window: &Window,
+    cx: &App,
+) -> Option<DraftShortcut> {
+    let key = &event.keystroke;
+    if !event.prefer_character_input
+        || !matches!(Key::from_name(&key.key), Key::Enter)
+        || !matches!(key.key_char.as_deref(), None | Some("\r" | "\n" | "\r\n"))
+    {
+        return None;
+    }
+    let (bindings, pending) = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_input(std::slice::from_ref(key), &window.context_stack());
+    if pending {
+        return None;
+    }
+    bindings
+        .first()?
+        .action()
+        .as_any()
+        .downcast_ref::<DraftShortcut>()
+        .cloned()
+}
 
 /// 将 GPUI 交付的按键适配到项目表示，并为原生文本和 IME 保留提交路径。
 pub(crate) fn route_key(event: &KeyDownEvent, context: &InteractionContext) -> Option<Vec<u8>> {

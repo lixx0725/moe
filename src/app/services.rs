@@ -6,7 +6,7 @@ use crate::{
     logging::{Field, Kind, Logger, Subject, debug, error, info, warn},
     profile::{ProfileChoice, Profiles, Selection, SessionProfile},
     session::{Session, SessionEvent, SessionId, StartError},
-    shell::{Launch, LaunchError},
+    shell::{DraftChannel, Launch, LaunchError},
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use std::{ffi::OsString, path::PathBuf, time::Instant};
@@ -75,7 +75,7 @@ impl AppServices {
         Ok(profiles
             .candidate_ids()
             .filter_map(|id| {
-                let (id, name, launch) =
+                let (id, name, launch, _) =
                     self.prepare_profile(&profiles, Some(id), Vec::new()).ok()?;
                 launch.options().ok()?;
                 Some(ProfileChoice {
@@ -123,6 +123,7 @@ impl AppServices {
                 id,
                 None,
                 None,
+                false,
                 Launch::prepare(
                     Some(program),
                     None,
@@ -137,8 +138,9 @@ impl AppServices {
                     _ => None,
                 };
                 let profiles = self.read_profiles()?;
-                let (profile, name, launch) = self.prepare_profile(&profiles, requested, args)?;
-                self.start(id, Some(&profile), name, Ok(launch))
+                let (profile, name, launch, draft) =
+                    self.prepare_profile(&profiles, requested, args)?;
+                self.start(id, Some(&profile), name, draft, Ok(launch))
                     .map_err(|error| error.for_profile(profile))
             }
         }
@@ -150,7 +152,7 @@ impl AppServices {
         profiles: &Profiles,
         requested: Option<&str>,
         args: Vec<OsString>,
-    ) -> Result<(String, Option<String>, Launch)> {
+    ) -> Result<(String, Option<String>, Launch, bool)> {
         let SessionProfile {
             id,
             name,
@@ -158,10 +160,12 @@ impl AppServices {
             args: defaults,
             cwd,
             env,
+            draft,
         } = profiles.select(requested, self.paths.working_directory())?;
         let launch = Launch::prepare(program, defaults, args, cwd, env)
             .map_err(|error| Error::from(error).for_profile(id.clone()))?;
-        Ok((id, name, launch))
+        let draft = draft.unwrap_or(true) && launch.supports_draft();
+        Ok((id, name, launch, draft))
     }
 
     /// 启动已选择的程序，并集中生成会话诊断字段。
@@ -170,6 +174,7 @@ impl AppServices {
         id: SessionId,
         profile: Option<&str>,
         name: Option<String>,
+        draft: bool,
         launch: std::result::Result<Launch, LaunchError>,
     ) -> Result<StartedSession> {
         let launch = launch?;
@@ -188,14 +193,20 @@ impl AppServices {
             format_args!("Selected {title}"),
             crate::logging::launch_fields(profile, launch.program())
         );
-        let options = launch.options()?;
+        let draft = if draft {
+            Some(DraftChannel::new().map_err(LaunchError::Draft)?)
+        } else {
+            None
+        };
+        let options = launch.options_with_draft(draft.as_ref())?;
         let start = Instant::now();
-        let (session, events) = Session::start(id, options, self.logger).map_err(|source| {
-            Error::from(StartError {
-                program: launch.program().to_owned(),
-                source,
-            })
-        })?;
+        let (session, events) =
+            Session::start(id, options, self.logger, draft).map_err(|source| {
+                Error::from(StartError {
+                    program: launch.program().to_owned(),
+                    source,
+                })
+            })?;
         let elapsed = start.elapsed().as_millis();
         info!(
             self.logger,
@@ -218,6 +229,61 @@ impl AppServices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 用实际 Profile 入口启动 PowerShell，等到能接收换行的受管提示符。
+    #[test]
+    #[ignore = "需要安装 PowerShell 7"]
+    fn pty_pwsh_profile_enables_draft_unless_disabled_or_noninteractive() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("profiles.toml"),
+            r#"default_profile = "work"
+[[profiles]]
+id = "work"
+program = "pwsh"
+args = ["-NoLogo", "-NoProfile"]
+
+[[profiles]]
+id = "raw"
+program = "pwsh"
+args = ["-NoProfile"]
+draft = false
+
+[[profiles]]
+id = "batch"
+program = "pwsh"
+args = ["-NoProfile", "-Command", "exit 0"]
+"#,
+        )
+        .unwrap();
+        let mut paths = AppPaths::discover();
+        paths.config_dir = Some(directory.path().to_owned());
+        let services = AppServices {
+            paths,
+            logger: Logger::default(),
+        };
+
+        for (profile, editing_supported) in [
+            (Selection::Default, true),
+            (Selection::Profile("raw".into()), false),
+            (Selection::Profile("batch".into()), false),
+        ] {
+            let mut started = services.start_session(profile, Vec::new()).unwrap();
+            assert_eq!(started.session.draft().is_some(), editing_supported);
+            if editing_supported {
+                let deadline = Instant::now() + std::time::Duration::from_secs(15);
+                while !started.session.draft().is_some_and(|draft| draft.editing()) {
+                    assert!(Instant::now() < deadline, "PowerShell 未报告 Draft 就绪");
+                    if let Ok(event) = started.events.try_recv() {
+                        started.session.handle_event(event);
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
+            }
+            started.session.request_close();
+        }
+    }
 
     #[test]
     fn concurrent_startups_create_readable_profiles_and_keep_user_edits() {

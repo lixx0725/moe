@@ -1,5 +1,6 @@
 //! 连接 Shell、PTY 和终端网格，统一处理输入、协议回复和退出。
 
+mod draft;
 mod id;
 mod lifecycle;
 mod pty;
@@ -8,6 +9,7 @@ mod tests;
 
 use crate::{
     logging::{Field, Kind, Level, Logger},
+    shell::DraftChannel,
     terminal::{Screen, SelectionChange, palette},
 };
 use alacritty_terminal::{
@@ -15,6 +17,7 @@ use alacritty_terminal::{
     term::{Term, TermMode},
     tty::Options,
 };
+pub(crate) use draft::Draft;
 use futures::channel::mpsc::UnboundedReceiver;
 pub(crate) use id::SessionId;
 pub(crate) use lifecycle::EndReason;
@@ -38,6 +41,8 @@ pub(crate) struct StartError {
 pub(crate) enum SessionUpdate {
     /// 网格或光标改变，需要重绘。
     Redraw,
+    /// 草稿或运行状态改变，需要更新终端和页签栏。
+    DraftChanged,
     /// 更新窗口标题，空值表示恢复默认标题。
     Title(Option<String>),
     /// PTY 已释放，可以移除会话。
@@ -60,6 +65,8 @@ pub(crate) struct Session {
     events: TerminalEvents,
     /// 运行及关闭状态。
     lifecycle: Lifecycle,
+    /// 由当前会话独占的受管提示符和草稿。
+    draft: Option<Draft>,
 }
 
 impl Session {
@@ -68,6 +75,7 @@ impl Session {
         id: SessionId,
         options: Options,
         logger: Logger,
+        draft: Option<DraftChannel>,
     ) -> io::Result<(Self, UnboundedReceiver<SessionEvent>)> {
         let size = WindowSize {
             num_cols: 80,
@@ -75,7 +83,8 @@ impl Session {
             cell_width: 8,
             cell_height: 19,
         };
-        let (events, receiver) = TerminalEvents::channel();
+        let (events, receiver) =
+            TerminalEvents::channel(draft.as_ref().map(DraftChannel::event_prefix));
         let screen = Screen::new(size, events.clone());
         let worker = PtyWorker::start(options, size, &screen, events.clone())?;
         Ok((
@@ -87,6 +96,7 @@ impl Session {
                 worker,
                 events,
                 lifecycle: Lifecycle::default(),
+                draft: draft.map(Draft::new),
             },
             receiver,
         ))
@@ -95,6 +105,48 @@ impl Session {
     /// 返回会话身份，切换页签时保持不变。
     pub(crate) fn id(&self) -> SessionId {
         self.id
+    }
+
+    /// 当前会话的草稿能力。
+    pub(crate) fn draft(&self) -> Option<&Draft> {
+        self.draft.as_ref()
+    }
+
+    /// 编辑当前会话的本地草稿。
+    pub(crate) fn draft_mut(&mut self) -> Option<&mut Draft> {
+        self.draft.as_mut()
+    }
+
+    /// 对当前提示符提交一次。锚点丢失时保留草稿，等待重新确认。
+    pub(crate) fn submit_draft(&mut self) -> io::Result<Option<u64>> {
+        let Some(draft) = &mut self.draft else {
+            return Ok(None);
+        };
+        self.screen.read(|term| {
+            if draft.anchor().is_some_and(|anchor| {
+                !term.mode().contains(TermMode::ALT_SCREEN) && anchor.locate(term.grid()).is_some()
+            }) {
+                draft.submit()
+            } else {
+                Ok(None)
+            }
+        })
+    }
+
+    /// 仅在需要用户知道提交异常时给现有通知区域提供消息。
+    pub(crate) fn draft_notice(&self) -> Option<&str> {
+        let draft = self.draft()?;
+        draft.notice().or_else(|| {
+            (draft.editing()
+                && !draft.contents().0.is_empty()
+                && !draft.anchor().is_some_and(|anchor| {
+                    self.screen.read(|term| {
+                        !term.mode().contains(TermMode::ALT_SCREEN)
+                            && anchor.locate(term.grid()).is_some()
+                    })
+                }))
+            .then_some("Prompt position unavailable · Draft kept")
+        })
     }
 
     /// 是否仍接收按键、鼠标与输入法提交。
@@ -197,6 +249,10 @@ impl Session {
         match event {
             SessionEvent::Terminal(Event::Wakeup) => {
                 self.events.redraw_handled();
+                Some(SessionUpdate::Redraw)
+            }
+            SessionEvent::Draft(event, anchor) => {
+                self.draft.as_mut()?.handle_event(event, anchor);
                 Some(SessionUpdate::Redraw)
             }
             SessionEvent::Terminal(Event::Title(title)) => Some(SessionUpdate::Title(Some(title))),

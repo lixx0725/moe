@@ -93,6 +93,8 @@ struct Override {
     args: Option<Vec<String>>,
     /// 起始目录，相对路径按 moe 启动目录解析。
     cwd: Option<PathBuf>,
+    /// 草稿开关。缺省按实际 Shell 及其启动参数启用。
+    draft: Option<bool>,
     /// 该子进程的环境覆盖。
     #[serde(default)]
     env: BTreeMap<String, String>,
@@ -120,6 +122,8 @@ pub(crate) struct SessionProfile {
     pub(crate) args: Option<Vec<OsString>>,
     /// 最终使用的工作目录。
     pub(crate) cwd: Option<PathBuf>,
+    /// 显式草稿开关，缺省由解析后的启动方式决定。
+    pub(crate) draft: Option<bool>,
     /// 为子进程设置的环境。
     pub(crate) env: BTreeMap<String, String>,
 }
@@ -295,6 +299,7 @@ impl Profiles {
                         .map(|entry| entry.args.iter().map(OsString::from).collect())
                 }),
             cwd,
+            draft: custom.and_then(|entry| entry.draft),
             env: custom
                 .map(|entry| &entry.env)
                 .into_iter()

@@ -1,0 +1,2 @@
+# Keep vendored files in their upstream format.
+disable_all_formatting = true

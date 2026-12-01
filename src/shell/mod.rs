@@ -1,5 +1,6 @@
 //! 解析本次启动描述，并将程序、参数和目录传递给 PTY。
 
+mod draft;
 mod program;
 
 use alacritty_terminal::tty::{Options, Shell};
@@ -11,6 +12,7 @@ use std::{
 };
 use thiserror::Error;
 
+pub(crate) use draft::{DraftChannel, DraftEvent};
 pub(crate) use program::{BUILTIN_PROFILE_IDS, builtin_profile};
 
 /// 解析或启动 Shell 时可以报告给用户的错误。
@@ -39,13 +41,16 @@ pub(crate) enum LaunchError {
         /// 从 1 开始的 Shell 参数位置。
         position: usize,
     },
+    /// 无法为受管 Shell 创建本机草稿通道。
+    #[error("could not prepare PowerShell Draft: {0}")]
+    Draft(#[source] io::Error),
 }
 
 impl LaunchError {
     /// 能定位到程序时保留原生路径，供日志输出。
     pub(crate) fn program(&self) -> Option<&Path> {
         match self {
-            Self::Default(_) => None,
+            Self::Default(_) | Self::Draft(_) => None,
             Self::Selection { program, .. }
             | Self::ProgramEncoding(program)
             | Self::ArgumentEncoding { program, .. } => Some(program),
@@ -119,6 +124,30 @@ impl Launch {
 
     /// 转换为 Alacritty PTY 的启动配置，在边界校验后端字符串表示。
     pub(crate) fn options(&self) -> Result<Options, LaunchError> {
+        self.options_with_draft(None)
+    }
+
+    /// 只对交互式 pwsh 启用草稿，用户提供的命令模式由 Shell 自己处理。
+    pub(crate) fn supports_draft(&self) -> bool {
+        self.program
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("pwsh"))
+            && self.args.iter().all(|arg| {
+                arg.to_str().is_some_and(|arg| {
+                    matches!(
+                        arg.to_ascii_lowercase().as_str(),
+                        "-nologo" | "-nol" | "-noprofile" | "-nop"
+                    )
+                })
+            })
+    }
+
+    /// 将会话专用通道交给 PowerShell 启动脚本。
+    pub(crate) fn options_with_draft(
+        &self,
+        draft: Option<&DraftChannel>,
+    ) -> Result<Options, LaunchError> {
         let program = self
             .program
             .to_str()
@@ -128,7 +157,7 @@ impl Launch {
         let program = format!("\"{program}\"");
         #[cfg(not(windows))]
         let program = program.to_owned();
-        let args = self
+        let mut args = self
             .args
             .iter()
             .enumerate()
@@ -140,13 +169,18 @@ impl Launch {
                         position: index + 1,
                     })
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let mut env: std::collections::HashMap<String, String> = [
             ("TERM".into(), "xterm-256color".into()),
             ("COLORTERM".into(), "truecolor".into()),
         ]
         .into();
         env.extend(self.env.clone());
+        if let Some(draft) = draft {
+            draft
+                .configure(&mut args, &mut env)
+                .map_err(LaunchError::Draft)?;
+        }
         Ok(Options {
             shell: Some(Shell::new(program, args)),
             working_directory: self.working_directory.clone(),

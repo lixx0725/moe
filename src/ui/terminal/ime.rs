@@ -50,6 +50,16 @@ impl EntityInputHandler for TerminalView {
     ) {
         self.unmark_text(window, cx);
         if self.focus.is_focused(window) {
+            if let Some(draft) = self.session.draft_mut() {
+                if draft.editing() {
+                    draft.insert(text);
+                    self.draft_edited(cx);
+                    return;
+                }
+                if !draft.accepts_terminal_input() {
+                    return;
+                }
+            }
             self.session.write(text.as_bytes().to_vec());
         }
     }
@@ -68,7 +78,11 @@ impl EntityInputHandler for TerminalView {
         let len = text.encode_utf16().count();
         self.marked = text.to_owned();
         self.marked_selection = selection.unwrap_or(len..len);
-        cx.notify();
+        if self.session.draft().is_some_and(|draft| draft.editing()) {
+            self.draft_edited(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     fn bounds_for_range(

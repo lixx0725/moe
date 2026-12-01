@@ -1,5 +1,7 @@
 //! 接入单个终端会话的事件与原生输入。
 
+mod draft;
+mod draft_layout;
 mod ime;
 mod pointer;
 mod render;
@@ -34,6 +36,12 @@ pub(super) struct TerminalView {
     origin: Point<Pixels>,
     /// 当前帧可见的光标位置。
     cursor: Option<Caret>,
+    /// 草稿续行使网格在当前视图上移的行数。
+    draft_viewport_top: usize,
+    /// 草稿续行在绘制中插入的行区间。
+    draft_rows: Range<usize>,
+    /// 最近同步给工作区的草稿异常说明。
+    draft_notice: Option<String>,
     /// 当前滚轮累积量和鼠标上报状态。
     pointer: PointerState,
     /// 输入法尚未确认的文本。
@@ -89,6 +97,9 @@ impl TerminalView {
             cell: size(advance, px(20.)),
             origin: Point::default(),
             cursor: None,
+            draft_viewport_top: 0,
+            draft_rows: 0..0,
+            draft_notice: None,
             pointer: PointerState::default(),
             marked: String::new(),
             marked_selection: 0..0,
@@ -98,6 +109,20 @@ impl TerminalView {
     /// 工作区将原生焦点交给活动终端。
     pub(super) fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    /// 向工作区提供需要反馈的草稿异常。
+    pub(super) fn draft_notice(&self) -> Option<&str> {
+        self.draft_notice.as_deref()
+    }
+
+    /// 只在异常反馈变化时重绘工作区。
+    fn refresh_draft_notice(&mut self, cx: &mut Context<Self>) {
+        let notice = self.session.draft_notice();
+        if notice != self.draft_notice.as_deref() {
+            self.draft_notice = notice.map(str::to_owned);
+            cx.emit(SessionUpdate::DraftChanged);
+        }
     }
 
     /// 页签失焦时清除临时输入，防止组合文字跨页签提交。
@@ -115,7 +140,10 @@ impl TerminalView {
     /// 网格重绘留在终端，标题和结束状态交给工作区。
     fn on_event(&mut self, event: SessionEvent, cx: &mut Context<Self>) -> bool {
         match self.session.handle_event(event) {
-            Some(SessionUpdate::Redraw) => cx.notify(),
+            Some(SessionUpdate::Redraw) => {
+                cx.notify();
+                self.refresh_draft_notice(cx);
+            }
             Some(update) => {
                 let finished = matches!(update, SessionUpdate::Finished(_));
                 cx.emit(update);
@@ -131,6 +159,9 @@ impl TerminalView {
 
     /// 路由按键，普通文本由原生输入处理器提交。
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.route_draft_key(event, window, cx) {
+            return;
+        }
         let context = InteractionContext {
             scope: if self.focus.is_focused(window) {
                 Scope::Terminal
@@ -155,6 +186,16 @@ impl TerminalView {
         match action {
             TerminalShortcut::Paste => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    if let Some(draft) = self.session.draft_mut() {
+                        if draft.editing() {
+                            draft.insert(&text);
+                            self.draft_edited(cx);
+                            return;
+                        }
+                        if !draft.accepts_terminal_input() {
+                            return;
+                        }
+                    }
                     let bracketed = self.session.mode().contains(TermMode::BRACKETED_PASTE);
                     self.session.write(input::paste(&text, bracketed));
                 }

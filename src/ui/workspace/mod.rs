@@ -162,13 +162,13 @@ impl WorkspaceView {
     /// 页签动作根据当前布局解析目标，随后复用与鼠标入口相同的操作。
     fn tab_action(&mut self, action: &TabShortcut, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            TabShortcut::NewTab => self.open(Selection::Default, window, cx),
-            TabShortcut::CloseActiveTab => {
+            TabShortcut::New => self.open(Selection::Default, window, cx),
+            TabShortcut::CloseActive => {
                 if let Some(id) = self.workspace.active() {
                     self.close(id, window, cx);
                 }
             }
-            TabShortcut::SelectTab(direction) => self.select_relative(*direction, window, cx),
+            TabShortcut::Select(direction) => self.select_relative(*direction, window, cx),
         }
     }
 
@@ -273,6 +273,11 @@ impl WorkspaceView {
                 }
             }
             SessionUpdate::Redraw => {}
+            SessionUpdate::DraftChanged => {
+                if self.workspace.active() == Some(id) {
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -293,6 +298,10 @@ impl WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.workspace.active();
+        let draft_notice = active
+            .and_then(|id| self.views.get(&id))
+            .and_then(|view| view.terminal.read(cx).draft_notice())
+            .map(str::to_owned);
         let failure = self
             .workspace
             .tabs()
@@ -324,17 +333,23 @@ impl Render for WorkspaceView {
             .bg(rgb(0x17191e))
             .text_color(rgb(0xe2e5eb))
             .child(self.tab_bar(cx))
-            .when_some(self.notice.as_deref().or(failure), |view, notice| {
-                view.child(
-                    div()
-                        .flex_shrink_0()
-                        .px(px(12.))
-                        .py(px(6.))
-                        .bg(rgb(0x452b2d))
-                        .text_color(rgb(0xffd3d0))
-                        .child(notice.to_owned()),
-                )
-            })
+            .when_some(
+                self.notice
+                    .as_deref()
+                    .or(failure)
+                    .or(draft_notice.as_deref()),
+                |view, notice| {
+                    view.child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(12.))
+                            .py(px(6.))
+                            .bg(rgb(0x452b2d))
+                            .text_color(rgb(0xffd3d0))
+                            .child(notice.to_owned()),
+                    )
+                },
+            )
             .child(div().flex_1().min_h_0().overflow_hidden().when_some(
                 active.and_then(|id| self.views.get(&id)),
                 |container, view| container.child(view.terminal.clone()),

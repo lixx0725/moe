@@ -21,7 +21,7 @@ use crate::{
     app::paths::AppPaths,
     logging::Logger,
     profile::{Profiles, SessionProfile},
-    shell::Launch,
+    shell::{DraftChannel, Launch},
 };
 
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -40,8 +40,14 @@ struct Harness {
 impl Harness {
     /// 启动测试会话。
     fn start(options: Options) -> Self {
-        let (session, events) = Session::start(SessionId::allocate(), options, Logger::default())
-            .expect("启动真实 PTY");
+        Self::start_with_draft(options, None)
+    }
+
+    /// 启动原生或受管会话，使用同一套真实 PTY 事件驱动。
+    fn start_with_draft(options: Options, draft: Option<DraftChannel>) -> Self {
+        let (session, events) =
+            Session::start(SessionId::allocate(), options, Logger::default(), draft)
+                .expect("启动真实 PTY");
         Self {
             session,
             events,
@@ -83,6 +89,7 @@ impl Harness {
                     self.recent.pop_front();
                 }
                 self.recent.push_back(match &event {
+                    SessionEvent::Draft(..) => "Draft report".to_owned(),
                     SessionEvent::Terminal(Event::Wakeup) => "Wakeup".to_owned(),
                     SessionEvent::Terminal(event) => format!("{event:?}"),
                     SessionEvent::WorkerStopped { panicked } => {
@@ -135,6 +142,83 @@ impl Harness {
         assert_eq!(self.wait_for_end(), EndReason::Requested);
         assert!(self.session.request_close());
     }
+}
+
+#[test]
+#[ignore = "需要安装 PowerShell 7"]
+fn pty_pwsh_draft_submits_multiline_once_and_keeps_shell_state() {
+    let directory = shell_working_directory();
+    let child = directory.path().join("draft cwd");
+    fs::create_dir(&child).unwrap();
+    let launch = Launch::resolve(
+        Some(PathBuf::from("pwsh")),
+        vec!["-NoProfile".into(), "-NoLogo".into()],
+        Some(directory.path().to_owned()),
+    )
+    .unwrap();
+    let channel = DraftChannel::new().unwrap();
+    let options = launch.options_with_draft(Some(&channel)).unwrap();
+    let mut harness = Harness::start_with_draft(options, Some(channel));
+    harness.session.fit(WindowSize {
+        num_cols: 240,
+        num_lines: 24,
+        cell_width: 8,
+        cell_height: 19,
+    });
+    let ready = |harness: &Harness| {
+        harness
+            .session
+            .draft()
+            .filter(|draft| draft.editing())
+            .map(|_| ())
+    };
+    harness.until("等待受管提示符", ready);
+
+    let draft = harness.session.draft_mut().unwrap();
+    draft.insert("$moeProbe = 41\n\nSet-Location -LiteralPath 'draft cwd'");
+    assert_eq!(draft.submit().unwrap(), Some(1));
+    assert_eq!(draft.submit().unwrap(), None);
+    harness.until("等待多行提交完成", ready);
+    assert_eq!(harness.screen().matches("$moeProbe = 41").count(), 1);
+
+    let draft = harness.session.draft_mut().unwrap();
+    assert_eq!(draft.contents(), ("", 0));
+    draft.insert(concat!(
+        "if ((Get-Location).Path.EndsWith('draft cwd')) { ",
+        "Write-Output ('moe_' + ($moeProbe + 1)) }",
+    ));
+    assert_eq!(draft.submit().unwrap(), Some(2));
+    harness.until("等待第二个 Run 完成", ready);
+    harness.wait_for("moe_42");
+
+    let draft = harness.session.draft_mut().unwrap();
+    draft.insert("Write-Output ('moe_' + 'sleeping'); Start-Sleep -Seconds 30");
+    assert_eq!(draft.submit().unwrap(), Some(3));
+    harness.until("等待 Run 接管输入", |harness| {
+        harness
+            .session
+            .draft()
+            .filter(|draft| draft.accepts_terminal_input())
+            .map(|_| ())
+    });
+    harness.wait_for("moe_sleeping");
+    harness.session.write(vec![3]);
+    harness.until("Ctrl+C 返回受管提示符", ready);
+
+    let prompt = harness.session.read_screen(|term| term.grid().cursor.point);
+    let draft = harness.session.draft_mut().unwrap();
+    let invalid = "Write-Output (";
+    draft.insert(invalid);
+    assert_eq!(draft.submit().unwrap(), Some(4));
+    harness.until("等待语法错误返回草稿", ready);
+    let draft = harness.session.draft().unwrap();
+    assert_eq!(draft.contents(), (invalid, invalid.len()));
+    assert!(draft.notice().is_some());
+    assert_eq!(
+        harness.session.read_screen(|term| term.grid().cursor.point),
+        prompt,
+    );
+    harness.close();
 }
 
 /// 使用固定 Shell，避免本机配置脚本干扰测试。

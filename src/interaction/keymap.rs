@@ -356,15 +356,15 @@ mod tests {
             };
             assert!(matches!(
                 matched_action("ctrl-tab", &normal),
-                Some(TabShortcut::NewTab)
+                Some(TabShortcut::New)
             ));
             assert!(matches!(
                 matched_action("alt-t", &normal),
-                Some(TabShortcut::NewTab)
+                Some(TabShortcut::New)
             ));
             assert!(matches!(
                 matched_action("escape", &normal),
-                Some(TabShortcut::CloseActiveTab)
+                Some(TabShortcut::CloseActive)
             ));
             let ctrl_c = [Keystroke::parse("ctrl-c").unwrap()];
             assert!(keymap.bindings_for_input(&ctrl_c, &normal).0.is_empty());

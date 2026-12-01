@@ -8,11 +8,11 @@ use crate::workspace::TabDirection;
 #[action(namespace = moe, no_json, no_register)]
 pub(crate) enum TabShortcut {
     /// 用默认 Profile 创建页签。
-    NewTab,
+    New,
     /// 关闭当前活动页签。
-    CloseActiveTab,
+    CloseActive,
     /// 按给定方向切换页签。
-    SelectTab(TabDirection),
+    Select(TabDirection),
 }
 
 pub(super) const ACTIONS: &[ActionSpec] = &[
@@ -21,27 +21,27 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         scope: Scope::Window,
         condition: Condition::Ready(None),
         policy: BindingPolicy::Configurable,
-        create: || Box::new(TabShortcut::NewTab),
+        create: || Box::new(TabShortcut::New),
     },
     ActionSpec {
         id: "tab.close",
         scope: Scope::Window,
         condition: Condition::Ready(None),
         policy: BindingPolicy::Configurable,
-        create: || Box::new(TabShortcut::CloseActiveTab),
+        create: || Box::new(TabShortcut::CloseActive),
     },
     ActionSpec {
         id: "tab.select.next",
         scope: Scope::Window,
         condition: Condition::Ready(None),
         policy: BindingPolicy::Configurable,
-        create: || Box::new(TabShortcut::SelectTab(TabDirection::Next)),
+        create: || Box::new(TabShortcut::Select(TabDirection::Next)),
     },
     ActionSpec {
         id: "tab.select.previous",
         scope: Scope::Window,
         condition: Condition::Ready(None),
         policy: BindingPolicy::Configurable,
-        create: || Box::new(TabShortcut::SelectTab(TabDirection::Previous)),
+        create: || Box::new(TabShortcut::Select(TabDirection::Previous)),
     },
 ];

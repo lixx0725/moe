@@ -3,6 +3,9 @@
 pub(crate) mod input;
 pub(crate) mod mouse;
 pub(crate) mod palette;
+mod prompt;
+
+pub(crate) use prompt::PromptAnchor;
 
 use alacritty_terminal::{
     event::{EventListener, WindowSize},

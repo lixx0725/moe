@@ -1,5 +1,6 @@
 //! 汇总按业务域登记的动作，提供统一的枚举和查找入口。
 
+mod draft;
 mod drag;
 mod picker;
 mod profile;
@@ -11,6 +12,7 @@ use std::collections::BTreeSet;
 
 use super::Scope;
 
+pub(crate) use draft::DraftShortcut;
 pub(crate) use drag::CancelDrag;
 pub(crate) use picker::PickerShortcut;
 pub(crate) use profile::OpenProfilePicker;
@@ -82,6 +84,7 @@ const GROUPS: &[&[ActionSpec]] = &[
     drag::ACTIONS,
     profile::ACTIONS,
     picker::ACTIONS,
+    draft::ACTIONS,
 ];
 
 /// 按注册顺序枚举全部动作。

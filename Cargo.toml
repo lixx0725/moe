@@ -1,6 +1,6 @@
 [package]
 name = "moe"
-version = "0.0.10"
+version = "0.0.11"
 default-run = "moe"
 edition = "2024"
 rust-version = "1.100"
@@ -13,7 +13,7 @@ name = "moe-cli"
 path = "src/launcher/main.rs"
 
 [dependencies]
-alacritty_terminal = { version = "0.26.0", default-features = false }
+alacritty_terminal = { version = "0.26.0", path = "vendor/alacritty_terminal", default-features = false }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
@@ -24,6 +24,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+unicode-segmentation = "1.13.3"
+unicode-width = "0.2.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["x11", "wayland"] }

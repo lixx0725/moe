@@ -7,9 +7,9 @@ mod keymap;
 mod pointer;
 
 pub(crate) use actions::{
-    CancelDrag, OpenProfilePicker, PickerShortcut, TabShortcut, TerminalShortcut,
+    CancelDrag, DraftShortcut, OpenProfilePicker, PickerShortcut, TabShortcut, TerminalShortcut,
 };
 pub(crate) use context::{InteractionContext, Scope};
-pub(crate) use keyboard::route_key;
+pub(crate) use keyboard::{draft_action_for_text_input, route_key};
 pub(crate) use keymap::install_keymap;
 pub(crate) use pointer::{PressTarget, WheelTarget, route_press, route_wheel};

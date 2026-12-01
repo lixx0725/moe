@@ -68,7 +68,15 @@ impl TerminalView {
     /// 返回从网格原点算起的坐标，单位为单元格。
     fn grid_position(&self, position: Point<Pixels>) -> Point<f32> {
         let relative = position - self.origin;
-        point(relative.x / self.cell.width, relative.y / self.cell.height)
+        let row = relative.y / self.cell.height + self.draft_viewport_top as f32;
+        let row = if row >= self.draft_rows.end as f32 {
+            row - self.draft_rows.len() as f32
+        } else if row >= self.draft_rows.start as f32 {
+            self.draft_rows.start.saturating_sub(1) as f32
+        } else {
+            row
+        };
+        point(relative.x / self.cell.width, row)
     }
 
     /// 计算当前绘制范围容纳的整行整列。

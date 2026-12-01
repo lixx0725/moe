@@ -12,6 +12,8 @@
 "terminal.copy" = ["primary-c", "control-c"]
 "terminal.selection.clear" = ["escape"]
 "profile.picker.open" = ["primary-alt-p"]
+"draft.submit" = ["enter"]
+"draft.newline" = ["shift-enter"]
 
 # 固定键位在拖拽或选择器持有焦点时生效。
 "interaction.drag.cancel" = ["escape"]

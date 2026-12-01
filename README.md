@@ -77,6 +77,22 @@ MOE_ENV = "development"
 
 点击 `+` 使用配置中的默认 Profile 启动会话。命令行指定的 Shell、Profile 和参数用在首个页签。点击页签即可切换，后台命令继续运行。拖动页签标题可以在当前窗口中重排，插入标记显示落点，按 `Esc` 取消拖拽。终端中用滚轮查看当前页签的历史，关闭按钮只结束所属会话。
 
+## PowerShell 多行 Draft
+
+通过 Profile 启动受支持的交互式 PowerShell 7 时，Moe 自动启用 Draft。Windows 的 `system` Profile 选中 PowerShell 7 时也会启用。需要原生编辑器时，可给相应 Profile 设置 `draft = false`。直接用 `--shell` 启动或使用 `-Command`、`-File` 等参数时，由 Shell 自己处理输入。
+
+可以通过 Profile Picker 或 `moe --profile pwsh-draft` 打开以下自定义 Profile。
+
+```toml
+[[profiles]]
+id = "pwsh-draft"
+program = "pwsh"
+```
+
+直接在终端提示符后输入或粘贴文本。Shell 报告就绪时，Moe 在终端网格记录这一轮提示符的输入位置。更换提示符主题时沿用同样的定位规则。`Shift+Enter` 换行，`Enter` 提交整段原文。确认接受后，终端保留一次命令回显。提交被拒绝或提示符位置丢失时保留草稿，并在通知区显示原因。运行期间的交互输入交给 PTY，可以使用 `Ctrl+C` 中断。
+
+验收时在同一份多行草稿中赋值并执行 `Set-Location ..`，在下一份草稿用 `Get-Location` 和变量名验证会话状态。运行 `Start-Sleep -Seconds 10` 后按 `Ctrl+C`，再提交一条命令。安装 pwsh 后也可运行 `cargo test --locked pty_pwsh_draft -- --include-ignored --test-threads=1` 检查真实 PTY。
+
 点击 `+` 旁的 `⌄`，或者触发 `profile.picker.open`，可以从当前可用的内置与自定义 Shell Profile 中选择一个。上下键移动高亮，按 `Enter` 或点击列表项打开新页签。按 `Esc` 或点击列表外关闭，焦点回到当前终端。列表在每次打开时重新读取 `profiles.toml`。
 
 在终端输出中左键拖拽可选中文本，历史输出也可以选择。启用了鼠标上报的程序接收普通拖拽，按住 `Shift` 开始拖拽可使用 Moe 的选区。
@@ -94,6 +110,8 @@ MOE_ENV = "development"
 | `terminal.paste` | `Ctrl+Shift+V` | `Cmd+V` |
 | `terminal.copy`（有选区） | `Ctrl+C` | `Ctrl+C` 或 `Cmd+C` |
 | `terminal.selection.clear`（有选区） | `Esc` | `Esc` |
+| `draft.submit`（受管提示符） | `Enter` | `Enter` |
+| `draft.newline`（受管提示符） | `Shift+Enter` | `Shift+Enter` |
 | `profile.picker.open` | `Ctrl+Alt+P` | `Cmd+Option+P` |
 
 默认键表在 [`assets/keymap.toml`](assets/keymap.toml)。在用户配置目录的 `moe/keymap.toml` 写入要覆盖的动作，重启后生效。新版文件缺失时读取原有的 `moe/keybindings.toml`。配置目录在 Windows 通常是 `%APPDATA%`，Linux 是 `$XDG_CONFIG_HOME` 或 `~/.config`，macOS 是 `~/Library/Application Support`。
@@ -112,6 +130,8 @@ MOE_ENV = "development"
 从控制台运行 `moe --log-level debug`，可在 stderr 查看会话启动、页签切换和终端尺寸等事件。可用级别为 `trace`、`debug`、`info`、`warn` 和 `error`，默认是 `warn`。
 
 ## 开发和验证
+
+下一版本范围与后续待办见 [开发路线图](docs/roadmap.md)。
 
 动作注册集中在 [`src/interaction/actions/`](src/interaction/actions/)，按业务域分文件。每条记录声明稳定 ID、作用域、生效条件和改键权限。新增动作后，在 `assets/keymap.toml` 为该 ID 配置默认键位。
 
