@@ -57,13 +57,13 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
       - name: Test terminal logic and CLI
-        run: cargo test --locked -- --skip session::tests::pty_
+        run: cargo test --workspace --locked -- --skip session::tests::pty_
 
       - name: Test real PTY on this operating system
-        run: cargo test --locked session::tests::pty_ -- --test-threads=1
+        run: cargo test --workspace --locked session::tests::pty_ -- --test-threads=1
 
       - name: Build moe
         run: cargo build --locked

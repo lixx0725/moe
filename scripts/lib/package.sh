@@ -16,7 +16,7 @@ require_tools() {
 # 从 Cargo 的锁定包身份读取版本，检出目录和源码归档走同一路径。
 read_package_version() {
     local package_id
-    package_id=$(cargo pkgid --locked) || package_error '无法读取 Cargo 包版本。'
+    package_id=$(cargo pkgid --locked -p moe-app) || package_error '无法读取 Cargo 包版本。'
     package_version=${package_id##*#}
     package_version=${package_version##*@}
     [[ $package_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||

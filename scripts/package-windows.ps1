@@ -29,7 +29,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $compiler -notcontains "host: $target") {
         throw '需要原生 x64 MSVC Rust 工具链。'
     }
-    $packageId = & cargo pkgid --locked
+    $packageId = & cargo pkgid --locked -p moe-app
     if ($LASTEXITCODE -ne 0) {
         throw '无法读取锁定的 Cargo 包版本。'
     }

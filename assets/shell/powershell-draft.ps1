@@ -21,10 +21,16 @@ function global:PSConsoleHostReadLine {
     if ($null -ne $global:MoeDraftActive) {
         $global:MoeDraftPrompt = $global:MoeDraftActive
         $global:MoeDraftActive = $null
-        # 同一条通知确认执行结束和下一个输入起点。
-        Send-MoeDraftEvent "ready/$global:MoeDraftPrompt"
-    } else {
+    }
+    # 同一条通知确认输入起点、已完成的提交和本机目录。
+    $location = $ExecutionContext.SessionState.Path.CurrentLocation
+    if ($location.Provider.Name -eq 'FileSystem') {
+        $directory = [Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($location.ProviderPath))
+        Send-MoeDraftEvent "ready/$global:MoeDraftPrompt/$directory"
+    } elseif ($global:MoeDraftPrompt -eq '0') {
         Send-MoeDraftEvent 'ready'
+    } else {
+        Send-MoeDraftEvent "ready/$global:MoeDraftPrompt"
     }
 
     $request = [IO.Path]::Combine($global:MoeDraftDirectory, 'request')

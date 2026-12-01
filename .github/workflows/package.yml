@@ -37,7 +37,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '无法生成源码 ZIP。' }
           Expand-Archive -LiteralPath $archive -DestinationPath 'source package'
           if (Test-Path -LiteralPath 'source package/.git') { throw '打包测试需要纯源码。' }
-          $versionLine = (Select-String -LiteralPath 'source package/Cargo.toml' -Pattern '^version = "(\d+\.\d+\.\d+)"$').Matches
+          $versionLine = (Select-String -LiteralPath 'source package/crates/moe-app/Cargo.toml' -Pattern '^version = "(\d+\.\d+\.\d+)"$').Matches
           if ($versionLine.Count -ne 1) { throw '无法读取 Cargo 版本。' }
           $version = $versionLine[0].Groups[1].Value
           $parsed = [version]$version
@@ -117,16 +117,16 @@ jobs:
           $next = $env:MOE_TEST_UPGRADE_VERSION
           $line = 'version = "' + $version + '"'
           $replacement = 'version = "' + $next + '"'
-          $manifest = (Get-Item -LiteralPath Cargo.toml).FullName
+          $manifest = (Get-Item -LiteralPath crates/moe-app/Cargo.toml).FullName
           $lock = (Get-Item -LiteralPath Cargo.lock).FullName
-          $lockedLine = "name = `"moe`"`n$line"
+          $lockedLine = "name = `"moe-app`"`n$line"
           $manifestText = [IO.File]::ReadAllText($manifest)
           $lockText = [IO.File]::ReadAllText($lock)
           if (-not $manifestText.Contains($line) -or -not $lockText.Contains($lockedLine)) {
             throw '升级夹具找不到主包版本。'
           }
           [IO.File]::WriteAllText($manifest, $manifestText.Replace($line, $replacement))
-          [IO.File]::WriteAllText($lock, $lockText.Replace($lockedLine, "name = `"moe`"`n$replacement"))
+          [IO.File]::WriteAllText($lock, $lockText.Replace($lockedLine, "name = `"moe-app`"`n$replacement"))
 
       - name: Test Windows setup, upgrade, repair and uninstall
         if: runner.os == 'Windows'

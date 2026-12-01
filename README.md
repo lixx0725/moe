@@ -2,7 +2,7 @@
 
 moe 是使用 Rust 构建的原生终端模拟器，面向 Windows、Linux 和 macOS。在一个窗口内可以打开多个页签，每个页签运行独立的本机 Shell。终端支持基本 ANSI 输出、键盘及输入法输入、粘贴、窗口尺寸同步和会话退出。
 
-终端使用平台等宽字体。Windows 使用 Consolas，macOS 使用 Menlo，Linux 使用 DejaVu Sans Mono。
+终端缺省使用平台等宽字体。Windows 使用 Consolas，macOS 使用 Menlo，Linux 使用 DejaVu Sans Mono。
 
 ## 运行
 
@@ -45,6 +45,39 @@ moe --shell /bin/bash
 
 构建后尚未把可执行文件加入 PATH 时，可以使用 `cargo run --locked -- --shell <程序>`。用 `moe --help` 查看参数。显式选择启动失败时，错误提示包含程序和原因。
 
+## 用户配置
+
+Moe 首次启动在用户配置目录生成 `config.toml`。它和 `profiles.toml`、`keymap.toml` 同目录。只需在用户文件中填写覆盖项。现有终端会在有效配置保存后更新字体、字号和网格大小。草稿编辑开关在下一个受管提示符生效。
+
+```toml
+[terminal]
+font_family = "Maple Mono NF CN" # 使用已安装的字体，省略时按平台选择
+font_size = 16
+line_height = 1.43
+font_fallbacks = []
+
+[draft]
+multiline = true
+
+[workspace]
+restore_on_startup = true
+```
+
+```sh
+moe config defaults
+moe config terminal-font-size
+moe config terminal-font-size 16
+moe config terminal-font-size --reset
+moe config draft-multiline false
+moe config workspace-restore-on-startup false
+```
+
+`terminal.font_fallbacks` 通过 TOML 修改。若首选字体不可用，使用平台字体并输出诊断。预览各字段说明与范围可运行 `moe config terminal-font-size --help`。改错时当前窗口保留上一份有效设置，CLI 拒绝写入无效配置。修改用户键表后也会校验，合法的新键表才会替换当前绑定。
+
+### 工作区恢复
+
+关窗时保存窗口位置和最后有效的页签、活动项及其目录。普通启动会按当前 Profile 重新打开这些页签。自定义 Profile 通过 `restore = true` 加入恢复，内置的交互式 Profile 默认加入。受管 PowerShell 会报告当前目录，其他会话使用已知的启动目录。显式启动使用本次参数，多个 Moe 实例并行时仅第一个尝试恢复。快照放在本机数据目录下的 `moe/state.toml`。
+
 ## Shell Profile
 
 首次打开 Moe 时，程序会在用户配置目录下创建 `moe/profiles.toml`，已有文件按原样保留。Windows 的路径是 `%APPDATA%\moe\profiles.toml`，macOS 是 `~/Library/Application Support/moe/profiles.toml`，Linux 使用 `$XDG_CONFIG_HOME/moe/profiles.toml` 或 `~/.config/moe/profiles.toml`。普通启动、`+` 按钮和新建页签快捷键都使用 `default_profile`，默认是 `system`。每次创建会话会重新读取配置。
@@ -79,7 +112,7 @@ MOE_ENV = "development"
 
 ## PowerShell 多行 Draft
 
-通过 Profile 启动受支持的交互式 PowerShell 7 时，Moe 自动启用 Draft。Windows 的 `system` Profile 选中 PowerShell 7 时也会启用。需要原生编辑器时，可给相应 Profile 设置 `draft = false`。直接用 `--shell` 启动或使用 `-Command`、`-File` 等参数时，由 Shell 自己处理输入。
+通过 Profile 启动受支持的交互式 PowerShell 7 时，Moe 自动启用 Draft。配置重载后，`draft.multiline = false` 会立即禁止当前草稿新增换行，多行粘贴会提示并保留原文。已有草稿仍可编辑和提交。Windows 的 `system` Profile 选中 PowerShell 7 时也会启用。需要原生编辑器时，可给相应 Profile 设置 `draft = false`。直接用 `--shell` 启动或使用 `-Command`、`-File` 等参数时，由 Shell 自己处理输入。
 
 可以通过 Profile Picker 或 `moe --profile pwsh-draft` 打开以下自定义 Profile。
 
@@ -137,8 +170,8 @@ program = "pwsh"
 
 ```text
 cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
 ```
 
 真实 PTY 验收覆盖默认 Shell、Unicode、实际行列数、`Ctrl+C` 后继续使用、自然退出和关闭清理，可以单独运行：

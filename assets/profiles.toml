@@ -31,6 +31,8 @@ default_profile = "system"
 #          该目录不可用时回退到用户主目录。省略时直接使用上述目录。
 # draft    可选，受支持的交互式 PowerShell 7 默认使用多行 Draft。
 #          写 draft = false 改用 Shell 的原生编辑器。
+# restore  可选。自定义 Profile 和覆盖程序或参数的内置 Profile 需显式设为 true。
+#          写 restore = false 让该 Profile 跳过工作区自动恢复。
 # env      可选，用 [profiles.env] 配置，只覆盖这一项启动的子进程环境。
 #          值必须用引号写成字符串，例如 MY_FEATURE = "1"。
 
@@ -48,6 +50,7 @@ default_profile = "system"
 # args = ["-NoLogo", "-NoProfile"]
 # cwd = 'C:\Users\YourName'
 # draft = true
+# restore = true
 # [profiles.env]
 # MOE_ENV = "development"
 # MY_FEATURE = "1"

@@ -3100,8 +3100,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "moe"
-version = "0.0.11"
+name = "moe-app"
+version = "0.0.12"
 dependencies = [
  "alacritty_terminal",
  "chrono",
@@ -3111,13 +3111,24 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "libc",
+ "moe-macros",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.21+spec-1.1.0",
  "unicode-segmentation",
  "unicode-width",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moe-macros"
+version = "0.0.12"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -5299,6 +5310,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 

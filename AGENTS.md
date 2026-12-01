@@ -1,6 +1,7 @@
 # moe 开发约定
 
 - moe 是面向 Windows、Linux 和 macOS 的原生终端。构建、默认 Shell 及验证方式见 [README](README.md)。
+- 自有代码使用 `crates/moe-app/` 和 `crates/moe-macros/`。本文件的 `src/` 路径指应用包内部。
 - `src/app/` 组装应用服务，统一应用路径。`src/cli/` 负责命令行入口。
 - `src/workspace/` 决定会话在窗口中的组织方式。`src/session/` 管理 PTY 和会话生命周期。`src/terminal/` 管理网格与协议。`src/shell/` 选择 Shell，`src/platform/` 处理系统查询。
 - `src/logging/` 定义结构化诊断事件并呈现控制台日志。
