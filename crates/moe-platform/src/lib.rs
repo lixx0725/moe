@@ -89,6 +89,67 @@ pub mod native {
             _ => None,
         }
     }
+    /// 原生模糊覆盖整个 HWND，必须同步限制窗口区域。记录上次几何防止
+    /// SetWindowRgn 引发的窗口位置通知再次设置同一个区域。
+    #[derive(Default)]
+    pub struct Corners {
+        /// 客户区相对于原生窗口的物理像素位置、大小和圆角直径
+        last: Option<[i32; 5]>,
+    }
+    impl Corners {
+        /// 仅在客户区尺寸或缩放改变时重建裁切区域。
+        pub fn apply(&mut self, window: &impl HasWindowHandle, radius: f32) -> std::io::Result<()> {
+            use windows_sys::Win32::{
+                Foundation::{POINT, RECT},
+                Graphics::Gdi::{ClientToScreen, CreateRoundRectRgn, DeleteObject, SetWindowRgn},
+            };
+            let Some(hwnd) = handle(window) else {
+                return Ok(());
+            };
+            // SAFETY: HWND 由存活窗口借用，查询只写入栈上有效的结构体。
+            unsafe {
+                if IsIconic(hwnd) != 0 {
+                    return Ok(());
+                }
+                let mut outer = RECT::default();
+                let mut client = RECT::default();
+                let mut origin = POINT::default();
+                if GetWindowRect(hwnd, &mut outer) == 0
+                    || GetClientRect(hwnd, &mut client) == 0
+                    || ClientToScreen(hwnd, &mut origin) == 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let x = origin.x - outer.left;
+                let y = origin.y - outer.top;
+                let (width, height) = (client.right, client.bottom);
+                if width <= 0 || height <= 0 {
+                    return Ok(());
+                }
+                let diameter = ((2. * radius).round() as i32).clamp(1, width.min(height));
+                let geometry = [x, y, width, height, diameter];
+                if self.last == Some(geometry) {
+                    return Ok(());
+                }
+                // GDI 圆角区域的右、下端点留出一个像素，避免切掉细边。
+                let region =
+                    CreateRoundRectRgn(x, y, x + width + 1, y + height + 1, diameter, diameter);
+                if region.is_null() {
+                    return Err(std::io::Error::last_os_error());
+                }
+                self.last = Some(geometry);
+                // 成功后区域归系统所有，只有失败路径自行释放。
+                if SetWindowRgn(hwnd, region, 1) == 0 {
+                    let error = std::io::Error::last_os_error();
+                    self.last = None;
+                    DeleteObject(region);
+                    return Err(error);
+                }
+            }
+            Ok(())
+        }
+    }
+
     pub fn drag(window: &impl HasWindowHandle) {
         if let Some(hwnd) = handle(window) {
             // SAFETY: 当前窗口仍存活，消息仅传递系统标题栏命中码。

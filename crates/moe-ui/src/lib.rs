@@ -7,12 +7,16 @@ use gpui_component::{
 use moe_core::{ACTIONS, Action, Session};
 use moe_platform::{AppPaths, Position};
 use std::time::Duration;
+mod icon;
+mod motion;
 mod view;
+use std::time::Instant;
 
-const WIDTH: f32 = 660.;
-const HEADER: f32 = 72.;
-const ROW: f32 = 48.;
-const FOOTER: f32 = 42.;
+const WIDTH: f32 = 600.;
+const HEADER: f32 = 62.;
+const ROW: f32 = 44.;
+const BOTTOM: f32 = 9.;
+const RADIUS: f32 = 20.;
 const PAGE: usize = 8;
 
 /// 从启动入口注入的只读运行信息。
@@ -32,7 +36,7 @@ fn initial_bounds(paths: Option<&AppPaths>, cx: &App) -> Bounds<Pixels> {
         })
     });
     let size = size(px(WIDTH), px(HEADER));
-    let max_height = px(HEADER + ROW * PAGE as f32 + FOOTER);
+    let max_height = px(HEADER + ROW * PAGE as f32 + BOTTOM);
     if let Some(pos) = saved {
         let origin = point(px(pos.x), px(pos.y));
         for d in cx.displays() {
@@ -107,6 +111,9 @@ pub fn open(context: MoeContext, cx: &mut App) {
                                     } else {
                                         moe_platform::native::visible(w, true);
                                         this.hidden = false;
+                                        this.motion.intro.settle(0.);
+                                        this.motion.intro.target(1., Instant::now());
+                                        cx.notify();
                                         w.activate_window();
                                         this.focus(w, cx);
                                     }
@@ -162,6 +169,11 @@ fn apply_theme(dark: bool, cx: &mut App) {
 
 /// 窗口私有的交互状态，重建窗口即重置。
 struct Launcher {
+    /// 所有动效共享一条绘制时间线
+    motion: motion::Motion,
+    #[cfg(windows)]
+    /// 原生窗口区域与内容圆角保持一致
+    corners: moe_platform::native::Corners,
     /// 路径和版本
     context: MoeContext,
     /// 原生输入组件负责选区与输入法
@@ -191,7 +203,7 @@ struct Launcher {
 }
 impl Launcher {
     fn new(context: MoeContext, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("搜索应用…"));
+        let input = cx.new(|cx| InputState::new(w, cx).placeholder("搜索应用或输入关键词"));
         // 组件自带的按键绑定早于普通键盘事件。先处理启动器快捷键，
         // 其余按键继续走输入组件的编辑、选区与撤销逻辑。
         let weak = cx.weak_entity();
@@ -230,6 +242,9 @@ impl Launcher {
         .detach();
         input.update(cx, |i, cx| i.focus(w, cx));
         Self {
+            motion: motion::Motion::new(HEADER),
+            #[cfg(windows)]
+            corners: Default::default(),
             context,
             input,
             session: Session::default(),
@@ -252,6 +267,11 @@ impl Launcher {
     fn dismiss(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.set_value("", w, cx));
         self.session.search("", false);
+        self.motion.height.settle(HEADER);
+        if self.motion.requested != HEADER {
+            self.motion.requested = HEADER;
+            w.resize(size(px(WIDTH), px(HEADER)));
+        }
         self.ctrl = false;
         self.notice = None;
         self.sync(w, cx);
@@ -264,7 +284,7 @@ impl Launcher {
         w.minimize_window();
     }
     /// 用同一个分页起点计算可见行及数字快捷键，防止错选。
-    fn sync(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn sync(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
         let n = self.session.len_results();
         self.offset = self.session.cursor() / PAGE * PAGE;
         let rows = if self.session.panel().is_some() {
@@ -273,13 +293,30 @@ impl Launcher {
             n.saturating_sub(self.offset).clamp(1, PAGE)
         };
         let height = if self.session.expanded() {
-            HEADER + ROW * rows as f32 + FOOTER
+            HEADER + ROW * rows as f32 + BOTTOM
         } else {
             HEADER
         };
-        if w.bounds().size.height != px(height) {
-            w.resize(size(px(WIDTH), px(height)));
+        let now = Instant::now();
+        let page = (
+            self.session.expanded(),
+            self.session.panel().is_some(),
+            self.offset,
+        );
+        let position = self
+            .session
+            .panel()
+            .unwrap_or(self.session.cursor() - self.offset) as f32
+            * ROW;
+        if self.motion.page != page {
+            self.motion.page = page;
+            self.motion.reveal.settle(0.);
+            self.motion.reveal.target(1., now);
+            self.motion.cursor.settle(position);
+        } else {
+            self.motion.cursor.target(position, now);
         }
+        self.motion.height.target(height, now);
         cx.notify();
     }
     fn message(&mut self, text: String, cx: &mut Context<Self>) {

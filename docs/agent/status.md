@@ -9,12 +9,19 @@
 - Windows Alt+Space 注册和隐藏、原生拖动，注册失败改用最小化。其他平台普通窗口。窗口位置保存，英文日志滚动输出。
 - 用户入口见 [guide](../user/guide.md)。代码从 crates/moe/src/main.rs 开始，界面在 moe-ui/src/lib.rs 与 view.rs，选择与动作在 moe-core/src/lib.rs。
 
+## 当前视觉迭代
+
+- 搜索窗宽 600、折叠高度 62、行高 44、外圆角半径 20，均为逻辑像素。放大镜用于拖动，Moe 徽标用于展开，临时反馈与操作对象共用头部。取消常驻底栏和重复提示。
+- Windows 通过 moe-platform 的 Corners 按实际客户区和缩放生成窗口区域，限制原生模糊背景。检查裁切时同时检查 GPUI 的外半径与物理像素直径。只改内容的 rounded 会留下底层矩形。
+- moe-ui/src/motion.rs 管理可中断动画，icon.rs 内嵌 SVG。新增动画连续性和减弱动态效果测试，工作区共七项。此次通过 Linux 构建、两目标 Clippy 与类型检查，尚未进行 Windows 桌面验证。
+
 ## 工程检查
 
 初次提交在 Linux 上使用 rustc 1.100.1，完成格式检查、工作区测试、Linux 构建、Linux 和 Windows MSVC 目标检查及 Clippy。环境中只有运行库，Linux 构建使用 RUST_FONTCONFIG_DLOPEN=1 和临时链接目录指向系统 xcb、xkbcommon、xkbcommon-x11。正常开发机建议安装开发包。Windows 检查只验证编译类型，未完成 Windows 链接或桌面实测。
 
 ## 下一次优先验证
 
+- [ ] 在深色壁纸上试浅色窗口、亮色壁纸上试深色窗口，检查四角、边线和阴影。分别在 100%、125%、150%、200% 缩放下快速输入和清空，切换 Ctrl+K 和 Esc，确保没有矩形底、切边、残影或高度滞后。
 - [ ] Windows 运行 cargo run --locked。确认首次聚焦、中文输入法候选、英文输入、粘贴、光标和 Ctrl+Z 不冲突。
 - [ ] 空查询按 ↓，输入 ch，Enter 仅提示。Ctrl+K 进入面板，Esc 返回，Ctrl+F 重排后仍选中同一项，Ctrl+H 再 Ctrl+Z 恢复。试无匹配、最后一项隐藏、长按和跨页数字快捷键。
 - [ ] Alt+Space 反复唤起，冲突时由任务栏恢复。Ctrl+Q 退出并释放热键。核对拖动、重启、断开外屏、负坐标、125% / 150% 缩放和靠近底部展开。当前只在启动恢复时限制位置，拖动后展开仍可能越界。

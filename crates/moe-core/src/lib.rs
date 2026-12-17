@@ -7,7 +7,7 @@ pub struct Entry {
     pub name: &'static str,
     /// 搜索别名，包含拼音
     aliases: &'static str,
-    /// 图标文字
+    /// 图标语义名
     pub mark: &'static str,
     /// 图标底色
     pub color: u32,
@@ -19,37 +19,42 @@ pub fn samples() -> Vec<Entry> {
         (
             "Google Chrome",
             "chrome gc 谷歌浏览器 guge ggl lq",
-            "G",
+            "browser",
             0x3277d6,
         ),
-        ("Zed", "editor 编辑器 bianjiqi bjq", "Z", 0x354154),
-        ("微信", "wechat weixin wx", "微", 0x129e65),
+        ("Zed", "editor 编辑器 bianjiqi bjq", "editor", 0x354154),
+        ("微信", "wechat weixin wx", "chat", 0x129e65),
         (
             "Visual Studio Code",
             "vs code vscode vsc 编辑器",
-            "VS",
+            "code",
             0x167ac1,
         ),
-        ("Windows Terminal", "wt 终端 zhongduan zd", ">_", 0x252732),
+        (
+            "Windows Terminal",
+            "wt 终端 zhongduan zd",
+            "terminal",
+            0x252732,
+        ),
         (
             "文件资源管理器",
             "explorer wenjian ziyuan guanliqi wjzyglq",
-            "文",
+            "folder",
             0xd28b28,
         ),
-        ("Figma", "设计 sheji sj", "F", 0x8853db),
-        ("GitHub Desktop", "git ghd", "GH", 0x453866),
+        ("Figma", "设计 sheji sj", "design", 0x8853db),
+        ("GitHub Desktop", "git ghd", "branch", 0x453866),
         (
             "Microsoft Edge",
             "msedge me 浏览器 liulanqi llq",
-            "e",
+            "wave",
             0x04899e,
         ),
-        ("计算器", "calculator calc jisuanqi jsq", "算", 0x427c96),
-        ("Obsidian", "笔记 biji bj", "O", 0x7058cb),
-        ("Spotify", "音乐 yinyue yy", "S", 0x158557),
-        ("Notepad", "记事本 jishiben jsb", "N", 0x4581a4),
-        ("JetBrains RustRover", "rust rr jb", "R", 0xbe4972),
+        ("计算器", "calculator calc jisuanqi jsq", "calc", 0x427c96),
+        ("Obsidian", "笔记 biji bj", "gem", 0x7058cb),
+        ("Spotify", "音乐 yinyue yy", "music", 0x158557),
+        ("Notepad", "记事本 jishiben jsb", "note", 0x4581a4),
+        ("JetBrains RustRover", "rust rr jb", "tool", 0xbe4972),
     ]
     .into_iter()
     .map(|(name, aliases, mark, color)| Entry {
