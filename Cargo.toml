@@ -1,0 +1,22 @@
+[workspace]
+members = ["crates/*"]
+default-members = ["crates/moe"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
+gpui-component = "1.0.0"
+moe-core = { path = "crates/moe-core" }
+moe-ui = { path = "crates/moe-ui" }
+moe-platform = { path = "crates/moe-platform" }
+tracing = "0.1"
+thiserror = "2"
+
+[profile.dev]
+debug = 0

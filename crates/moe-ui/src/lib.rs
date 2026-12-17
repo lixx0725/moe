@@ -1,0 +1,351 @@
+//! 单窗口启动器。业务状态与 GPUI 控件分离。
+use gpui::*;
+use gpui_component::{
+    Root, Theme, ThemeMode,
+    input::{Input, InputEvent, InputState},
+};
+use moe_core::{ACTIONS, Action, Session};
+use moe_platform::{AppPaths, Position};
+use std::time::Duration;
+mod view;
+
+const WIDTH: f32 = 660.;
+const HEADER: f32 = 72.;
+const ROW: f32 = 48.;
+const FOOTER: f32 = 42.;
+const PAGE: usize = 8;
+
+/// 从启动入口注入的只读运行信息。
+pub struct MoeContext {
+    /// 用户目录不可用时仍可试用
+    pub paths: Option<AppPaths>,
+    /// 来自 Cargo 的统一版本
+    pub version: &'static str,
+}
+
+/// 恢复时预留展开高度，拔掉外接显示器后回到主屏。
+fn initial_bounds(paths: Option<&AppPaths>, cx: &App) -> Bounds<Pixels> {
+    let saved = paths.and_then(|p| {
+        p.load().unwrap_or_else(|e| {
+            tracing::warn!(error=%e,"Ignoring invalid position");
+            None
+        })
+    });
+    let size = size(px(WIDTH), px(HEADER));
+    let max_height = px(HEADER + ROW * PAGE as f32 + FOOTER);
+    if let Some(pos) = saved {
+        let origin = point(px(pos.x), px(pos.y));
+        for d in cx.displays() {
+            let b = d.visible_bounds();
+            if b.contains(&origin) && b.size.width >= size.width && b.size.height >= max_height {
+                return Bounds::new(
+                    point(
+                        origin.x.min(b.right() - size.width),
+                        origin.y.min(b.bottom() - max_height),
+                    ),
+                    size,
+                );
+            }
+        }
+    }
+    let mut b = Bounds::centered(None, size, cx);
+    if let Some(d) = cx.primary_display() {
+        let area = d.visible_bounds();
+        b.origin.y = area.origin.y + (area.size.height - max_height).max(px(0.)) * 0.42;
+    }
+    b
+}
+
+/// 配置原生玻璃背景，系统不支持模糊时仍由表层提供对比度。
+pub fn open(context: MoeContext, cx: &mut App) {
+    gpui_component::init(cx);
+    let dark = matches!(
+        cx.window_appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    apply_theme(dark, cx);
+    #[cfg(windows)]
+    let (tx, rx) = async_channel::bounded(1);
+    #[cfg(windows)]
+    let manager = moe_platform::native::register(tx)
+        .map_err(|e| tracing::warn!(error=%e,"Alt+Space unavailable"))
+        .ok();
+    #[cfg(windows)]
+    let registered = manager.is_some();
+    #[cfg(not(windows))]
+    let registered = false;
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(initial_bounds(
+            context.paths.as_ref(),
+            cx,
+        ))),
+        titlebar: None,
+        is_resizable: false,
+        kind: if registered {
+            WindowKind::PopUp
+        } else {
+            WindowKind::Normal
+        },
+        window_background: WindowBackgroundAppearance::Blurred,
+        ..Default::default()
+    };
+    let result = cx.open_window(options, move |window, cx| {
+        window.set_window_title("Moe");
+        let view = cx.new(|cx| Launcher::new(context, dark, window, cx));
+        #[cfg(windows)]
+        if let Some(manager) = manager {
+            view.update(cx, |this, cx| {
+                this.registered = true;
+                cx.spawn_in(window, async move |weak, cx| {
+                    let _manager = manager;
+                    while rx.recv().await.is_ok() {
+                        if cx
+                            .update(|w, cx| {
+                                weak.update(cx, |this, cx| {
+                                    if w.is_window_active() && !this.hidden {
+                                        this.dismiss(w, cx);
+                                    } else {
+                                        moe_platform::native::visible(w, true);
+                                        this.hidden = false;
+                                        w.activate_window();
+                                        this.focus(w, cx);
+                                    }
+                                })
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            });
+        }
+        cx.new(|cx| Root::new(view, window, cx).bg(rgba(0x00000000)))
+    });
+    cx.spawn(async move |cx| {
+        if let Err(e) = result.await {
+            tracing::error!(error=%e,"Failed to open window");
+            cx.update(|cx| cx.quit());
+        } else {
+            cx.update(|cx| cx.activate(true));
+        }
+    })
+    .detach();
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit()
+        }
+    })
+    .detach();
+}
+
+fn apply_theme(dark: bool, cx: &mut App) {
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    if let Some(font) = cx
+        .text_system()
+        .all_font_names()
+        .into_iter()
+        .find(|f| f.eq_ignore_ascii_case("Maple Mono NF CN"))
+    {
+        Theme::global_mut(cx).font_family = font.into();
+    }
+}
+
+/// 窗口私有的交互状态，重建窗口即重置。
+struct Launcher {
+    /// 路径和版本
+    context: MoeContext,
+    /// 原生输入组件负责选区与输入法
+    input: Entity<InputState>,
+    /// 模拟数据与选择状态
+    session: Session,
+    /// 结果页起点
+    offset: usize,
+    /// 当前颜色方案
+    dark: bool,
+    /// 按住 Ctrl 才展示编号
+    ctrl: bool,
+    /// 轻提示文字
+    notice: Option<String>,
+    /// 仅在隐藏提示可见时覆盖输入框的撤销键
+    can_restore: bool,
+    /// 新提示替换旧提示时取消定时器
+    timer: Option<Task<()>>,
+    /// 合并连续的窗口拖动
+    saving: Option<Task<()>>,
+    /// 是否可以安全隐藏到后台
+    #[cfg(windows)]
+    registered: bool,
+    #[cfg(windows)]
+    /// 记录系统窗口隐藏状态
+    hidden: bool,
+}
+impl Launcher {
+    fn new(context: MoeContext, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(w, cx).placeholder("搜索应用…"));
+        // 组件自带的按键绑定早于普通键盘事件。先处理启动器快捷键，
+        // 其余按键继续走输入组件的编辑、选区与撤销逻辑。
+        let weak = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let _ = weak.update(cx, |this, cx| this.key(event, window, cx));
+        })
+        .detach();
+        cx.subscribe_in(&input, w, |this, i, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.session.search(&i.read(cx).value(), false);
+                this.notice = None;
+                this.sync(w, cx);
+            }
+        })
+        .detach();
+        cx.observe_window_bounds(w, |this, w, cx| {
+            let Some(paths) = this.context.paths.clone() else {
+                return;
+            };
+            let origin = w.bounds().origin;
+            let pos = Position {
+                x: origin.x.into(),
+                y: origin.y.into(),
+            };
+            if pos.x <= -30000. || pos.y <= -30000. {
+                return;
+            }
+            let delay = cx.background_executor().timer(Duration::from_millis(350));
+            this.saving = Some(cx.background_executor().spawn(async move {
+                delay.await;
+                if let Err(e) = paths.save(pos) {
+                    tracing::warn!(error=%e,"Failed to save position");
+                }
+            }));
+        })
+        .detach();
+        input.update(cx, |i, cx| i.focus(w, cx));
+        Self {
+            context,
+            input,
+            session: Session::default(),
+            offset: 0,
+            dark,
+            ctrl: false,
+            notice: None,
+            can_restore: false,
+            timer: None,
+            saving: None,
+            #[cfg(windows)]
+            registered: false,
+            #[cfg(windows)]
+            hidden: false,
+        }
+    }
+    fn focus(&self, w: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| i.focus(w, cx));
+    }
+    fn dismiss(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| i.set_value("", w, cx));
+        self.session.search("", false);
+        self.ctrl = false;
+        self.notice = None;
+        self.sync(w, cx);
+        #[cfg(windows)]
+        if self.registered {
+            self.hidden = true;
+            moe_platform::native::visible(w, false);
+            return;
+        }
+        w.minimize_window();
+    }
+    /// 用同一个分页起点计算可见行及数字快捷键，防止错选。
+    fn sync(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let n = self.session.len_results();
+        self.offset = self.session.cursor() / PAGE * PAGE;
+        let rows = if self.session.panel().is_some() {
+            ACTIONS.len()
+        } else {
+            n.saturating_sub(self.offset).clamp(1, PAGE)
+        };
+        let height = if self.session.expanded() {
+            HEADER + ROW * rows as f32 + FOOTER
+        } else {
+            HEADER
+        };
+        if w.bounds().size.height != px(height) {
+            w.resize(size(px(WIDTH), px(height)));
+        }
+        cx.notify();
+    }
+    fn message(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notice = Some(text);
+        let delay = cx.background_executor().timer(Duration::from_millis(2600));
+        self.timer = Some(cx.spawn(async move |weak, cx| {
+            delay.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.notice = None;
+                cx.notify();
+            });
+        }));
+    }
+    fn run(&mut self, a: Option<Action>, w: &mut Window, cx: &mut Context<Self>) {
+        let count = self.session.len_results();
+        if let Some(msg) = self.session.execute(a) {
+            self.can_restore = self.session.len_results() < count;
+            self.message(msg, cx);
+        }
+        self.focus(w, cx);
+        self.sync(w, cx);
+    }
+    /// 输入法组词时，方向键、回车与 Esc 全部交还输入组件。
+    fn key(&mut self, e: &KeystrokeEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let m = e.keystroke.modifiers;
+        if self.input.read(cx).is_composing() || m.alt || m.platform || m.shift {
+            return;
+        }
+        let panel = self.session.panel().is_some();
+        let key = e.keystroke.key.as_str();
+
+        match (m.control, key) {
+            (false, "escape") if panel => self.session.toggle_panel(),
+            (false, "escape") => self.dismiss(w, cx),
+            (false, "down") => self.session.navigate(1),
+            (false, "up") => self.session.navigate(-1),
+            (false, "pageup") => self.session.navigate(-(PAGE as isize)),
+            (false, "pagedown") => self.session.navigate(PAGE as isize),
+            (true, "home") => self.session.select(0),
+            (true, "end") => self.session.select(usize::MAX),
+            (false, "enter") => self.run(None, w, cx),
+            (true, "k") => self.session.toggle_panel(),
+            (true, "f") => self.run(Some(Action::Favorite), w, cx),
+            (true, "h") => self.run(Some(Action::Hide), w, cx),
+            (true, "z")
+                if self.can_restore && self.notice.is_some() && self.session.undo_hide() =>
+            {
+                self.can_restore = false;
+                self.message("已恢复".into(), cx)
+            }
+            (true, "q") => cx.quit(),
+            (true, "t") => {
+                self.dark = !self.dark;
+                apply_theme(self.dark, cx);
+            }
+            (true, digit) if !panel && digit.len() == 1 && ("1"..="8").contains(&digit) => {
+                let index = self.offset + (digit.as_bytes()[0] - b'1') as usize;
+                if index < self.session.len_results() {
+                    self.session.select(index);
+                    self.run(None, w, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        w.prevent_default();
+        self.sync(w, cx);
+    }
+}
