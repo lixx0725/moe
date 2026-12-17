@@ -188,8 +188,6 @@ struct Launcher {
     input: Entity<InputState>,
     /// 模拟数据与选择状态
     session: Session,
-    /// 结果页起点
-    offset: usize,
     /// 当前颜色方案
     dark: bool,
     /// 按住 Ctrl 才展示编号
@@ -257,7 +255,6 @@ impl Launcher {
             context,
             input,
             session: Session::default(),
-            offset: 0,
             dark,
             ctrl: false,
             notice: None,
@@ -294,13 +291,8 @@ impl Launcher {
     }
     /// 用同一个分页起点计算可见行及数字快捷键，防止错选。
     fn sync(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
-        let n = self.session.len_results();
-        self.offset = self.session.cursor() / PAGE * PAGE;
-        let rows = if self.session.panel().is_some() {
-            ACTIONS.len()
-        } else {
-            n.saturating_sub(self.offset).clamp(1, PAGE)
-        };
+        let visible = visible_rows(&self.session);
+        let rows = visible.len().max(1);
         let height = if self.session.expanded() {
             HEADER + ROW * rows as f32 + BOTTOM
         } else {
@@ -310,12 +302,12 @@ impl Launcher {
         let page = (
             self.session.expanded(),
             self.session.panel().is_some(),
-            self.offset,
+            visible.start,
         );
         let position = self
             .session
             .panel()
-            .unwrap_or(self.session.cursor() - self.offset) as f32
+            .unwrap_or(self.session.cursor() - visible.start) as f32
             * ROW;
         if self.motion.page != page {
             self.motion.page = page;
@@ -381,9 +373,9 @@ impl Launcher {
                 self.dark = !self.dark;
                 apply_theme(self.dark, cx);
             }
-            (true, digit) if !panel && digit.len() == 1 && ("1"..="8").contains(&digit) => {
-                let index = self.offset + (digit.as_bytes()[0] - b'1') as usize;
-                if index < self.session.len_results() {
+            (true, digit) if digit.len() == 1 && ("1"..="9").contains(&digit) => {
+                let slot = usize::from(digit.as_bytes()[0] - b'1');
+                if let Some(index) = visible_rows(&self.session).nth(slot) {
                     self.session.select(index);
                     self.run(None, w, cx);
                 }
@@ -393,5 +385,52 @@ impl Launcher {
         cx.stop_propagation();
         w.prevent_default();
         self.sync(w, cx);
+    }
+}
+
+/// 绘制、点击与数字键共用当前层的索引范围。面板不会沿用底层应用的分页偏移。
+fn visible_rows(session: &Session) -> std::ops::Range<usize> {
+    if session.panel().is_some() {
+        return 0..ACTIONS.len();
+    }
+    let start = session.cursor() / PAGE * PAGE;
+    start..(start + PAGE).min(session.len_results())
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::{PAGE, Session, visible_rows};
+
+    #[test]
+    fn panel_numbers_target_the_selected_app_across_pages() {
+        let mut s = Session::default();
+        s.search("", true);
+        s.select(PAGE + 1);
+        let name = s.entry(s.cursor()).unwrap().0.name;
+        assert_eq!(visible_rows(&s).next(), Some(PAGE));
+        s.toggle_panel();
+        assert_eq!(visible_rows(&s).nth(3), None);
+        let index = visible_rows(&s).nth(1).unwrap();
+        s.select(index);
+        s.execute(None);
+        let (app, favorite) = s.entry(s.cursor()).unwrap();
+        assert_eq!(app.name, name);
+        assert!(favorite);
+        assert_eq!(s.panel(), None);
+    }
+
+    #[test]
+    fn panel_open_and_hide_use_only_visible_slots() {
+        let mut s = Session::default();
+        s.search("wx", false);
+        assert_eq!(visible_rows(&s).nth(1), None);
+        s.toggle_panel();
+        s.select(visible_rows(&s).next().unwrap());
+        assert_eq!(s.execute(None).as_deref(), Some("模拟启动 · 微信"));
+        s.toggle_panel();
+        s.select(visible_rows(&s).nth(2).unwrap());
+        s.execute(None);
+        assert!(visible_rows(&s).is_empty());
+        assert!(s.undo_hide());
     }
 }

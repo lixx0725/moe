@@ -59,14 +59,6 @@ impl Render for Launcher {
             .text_size(px(13.))
             .text_color(rgb(muted))
             .child(clock::status(dark, intro))
-            .tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(if count > 0 {
-                    "模拟天气 · 点击切换操作面板"
-                } else {
-                    "模拟天气 · 本地时间"
-                })
-                .build(w, cx)
-            })
             .when(count > 0, |d| {
                 d.cursor_pointer()
                     .hover(|s| s.bg(rgba(hover)))
@@ -162,12 +154,8 @@ impl Render for Launcher {
             .mx(px(8.))
             .opacity(reveal)
             .mt(px((1. - reveal) * 5.));
-        let rows = if panel {
-            ACTIONS.len()
-        } else {
-            count.saturating_sub(self.offset).min(PAGE)
-        };
-        if rows == 0 {
+        let rows = visible_rows(&self.session);
+        if rows.is_empty() {
             list = list.child(
                 div()
                     .h(px(ROW))
@@ -190,8 +178,7 @@ impl Render for Launcher {
                     .bg(rgba(selection)),
             );
         }
-        for slot in 0..rows {
-            let index = if panel { slot } else { self.offset + slot };
+        for (slot, index) in rows.enumerate() {
             let selected = self.session.panel().unwrap_or(self.session.cursor()) == index;
             let mut row = div()
                 .id(("row", slot))
@@ -233,7 +220,9 @@ impl Render for Launcher {
                             .child(symbol(icon, 18.).text_color(rgb(muted))),
                     )
                     .child(div().flex_1().child(title))
-                    .child(div().text_color(rgb(muted)).text_size(px(12.)).child(key));
+                    .when(!self.ctrl, |d| {
+                        d.child(div().text_color(rgb(muted)).text_size(px(12.)).child(key))
+                    });
             } else if let Some((entry, favorite)) = self.session.entry(index) {
                 let mut accent: Hsla = rgb(entry.color).into();
                 if dark {
@@ -259,14 +248,6 @@ impl Render for Launcher {
                                 .child(symbol("star", 15.).text_color(rgb(muted))),
                         )
                     })
-                    .when(self.ctrl, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(rgb(muted))
-                                .child((slot + 1).to_string()),
-                        )
-                    })
                     .when(!self.ctrl && selected, |d| {
                         d.child(
                             div()
@@ -275,7 +256,14 @@ impl Render for Launcher {
                         )
                     });
             }
-            list = list.child(row);
+            list = list.child(row.when(self.ctrl, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(muted))
+                        .child((slot + 1).to_string()),
+                )
+            }));
         }
         shell = shell.child(list);
         shell

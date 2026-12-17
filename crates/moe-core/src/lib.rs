@@ -218,7 +218,7 @@ impl Session {
             Action::Hide => {
                 self.hidden.push(id);
                 self.refresh();
-                "已隐藏 · Ctrl Z 撤销".into()
+                "已隐藏".into()
             }
         })
     }
