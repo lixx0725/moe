@@ -36,6 +36,9 @@ impl Render for Launcher {
                 0xffffffed, 0xf7f8fae6, 0x26292f, 0x70747c, 0x262a331c, 0x343f5611, 0x343f5609,
             )
         };
+        // Windows 无背景模糊时保持面板实色，防止背后文字透过输入框。
+        #[cfg(windows)]
+        let (top, bottom) = (top | 0xff, bottom | 0xff);
         let surface = linear_gradient(
             150.,
             linear_color_stop(rgba(top), 0.),
@@ -45,15 +48,8 @@ impl Render for Launcher {
         let current = self.session.entry(self.session.cursor());
         let count = self.session.len_results();
         let expanded = self.session.expanded();
-        let label = if panel {
-            "Esc"
-        } else if expanded && count > 0 {
-            "Ctrl K"
-        } else {
-            "Moe"
-        };
         let badge = div()
-            .id("expand")
+            .id("actions")
             .cursor_pointer()
             .rounded_full()
             .border_1()
@@ -65,15 +61,10 @@ impl Render for Launcher {
             .justify_center()
             .text_size(px(11.))
             .text_color(rgb(muted))
-            .child(label)
+            .child(if panel { "Esc" } else { "Ctrl K" })
             .hover(|s| s.bg(rgba(hover)).text_color(rgb(ink)))
             .on_click(cx.listener(move |this, _, w, cx| {
-                if count > 0 {
-                    this.session.toggle_panel();
-                } else {
-                    this.input.update(cx, |i, cx| i.set_value("", w, cx));
-                    this.session.search("", true);
-                }
+                this.session.toggle_panel();
                 this.focus(w, cx);
                 this.sync(w, cx);
             }));
@@ -110,7 +101,11 @@ impl Render for Launcher {
                         .appearance(false)
                         .bordered(false)
                         .focus_bordered(false)
-                        .h(px(42.))
+                        // Input::h 仅影响多行文本。单行裁切范围跟随行高，
+                        // 给 Maple Mono 的 g、p、y 等下伸笔画预留垂直空间。
+                        .min_h(px(42.))
+                        .py_0()
+                        .line_height(px(32.))
                         .text_size(px(19.))
                         .text_color(rgb(ink)),
                 ),
@@ -147,7 +142,7 @@ impl Render for Launcher {
                     this.sync(w, cx);
                 }
             }))
-            .child(header.child(badge));
+            .child(header.when(count > 0, |header| header.child(badge)));
         if !expanded {
             return shell;
         }

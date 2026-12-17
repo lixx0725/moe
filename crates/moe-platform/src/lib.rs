@@ -89,7 +89,30 @@ pub mod native {
             _ => None,
         }
     }
-    /// 原生模糊覆盖整个 HWND，必须同步限制窗口区域。记录上次几何防止
+    /// 只由客户区绘制边缘，避免系统在圆角区域外合成矩形非客户区阴影。
+    pub fn disable_frame(window: &impl HasWindowHandle) -> Result<(), i32> {
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute,
+        };
+        if let Some(hwnd) = handle(window) {
+            let policy = DWMNCRP_DISABLED;
+            // SAFETY: 窗口仍存活，策略值在同步调用返回前有效，大小与类型一致。
+            let status = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_NCRENDERING_POLICY as u32,
+                    std::ptr::from_ref(&policy).cast(),
+                    std::mem::size_of_val(&policy) as u32,
+                )
+            };
+            if status < 0 {
+                return Err(status);
+            }
+        }
+        Ok(())
+    }
+
+    /// 将原生窗口裁到可见客户区。记录上次几何防止
     /// SetWindowRgn 引发的窗口位置通知再次设置同一个区域。
     #[derive(Default)]
     pub struct Corners {

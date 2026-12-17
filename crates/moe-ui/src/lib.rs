@@ -60,7 +60,7 @@ fn initial_bounds(paths: Option<&AppPaths>, cx: &App) -> Bounds<Pixels> {
     b
 }
 
-/// 配置原生玻璃背景，系统不支持模糊时仍由表层提供对比度。
+/// Windows 的原生亚克力会覆盖矩形非客户区，改由客户区单独绘制背景。
 pub fn open(context: MoeContext, cx: &mut App) {
     gpui_component::init(cx);
     let dark = matches!(
@@ -90,11 +90,18 @@ pub fn open(context: MoeContext, cx: &mut App) {
         } else {
             WindowKind::Normal
         },
+        #[cfg(windows)]
+        window_background: WindowBackgroundAppearance::Transparent,
+        #[cfg(not(windows))]
         window_background: WindowBackgroundAppearance::Blurred,
         ..Default::default()
     };
     let result = cx.open_window(options, move |window, cx| {
         window.set_window_title("Moe");
+        #[cfg(windows)]
+        if let Err(status) = moe_platform::native::disable_frame(window) {
+            tracing::warn!(status, "Failed to disable non-client rendering");
+        }
         let view = cx.new(|cx| Launcher::new(context, dark, window, cx));
         #[cfg(windows)]
         if let Some(manager) = manager {
