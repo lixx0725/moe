@@ -1,0 +1,8 @@
+/target/
+*.log
+*.pdb
+*.exe
+.DS_Store
+.idea/
+.vscode/
+.env
