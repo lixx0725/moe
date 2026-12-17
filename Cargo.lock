@@ -3459,6 +3459,7 @@ dependencies = [
  "async-channel",
  "gpui",
  "gpui-component",
+ "jiff 1.1.1",
  "moe-core",
  "moe-platform",
  "tracing",

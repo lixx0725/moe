@@ -7,6 +7,7 @@ use gpui_component::{
 use moe_core::{ACTIONS, Action, Session};
 use moe_platform::{AppPaths, Position};
 use std::time::Duration;
+mod clock;
 mod icon;
 mod motion;
 mod view;
@@ -210,6 +211,7 @@ struct Launcher {
 }
 impl Launcher {
     fn new(context: MoeContext, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        clock::start(w, cx);
         let input = cx.new(|cx| InputState::new(w, cx).placeholder("搜索应用或输入关键词"));
         // 组件自带的按键绑定早于普通键盘事件。先处理启动器快捷键，
         // 其余按键继续走输入组件的编辑、选区与撤销逻辑。

@@ -11,3 +11,4 @@ moe-core.workspace = true
 moe-platform.workspace = true
 tracing.workspace = true
 async-channel = "2"
+jiff = "1.1"

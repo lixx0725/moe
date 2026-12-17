@@ -48,27 +48,34 @@ impl Render for Launcher {
         let current = self.session.entry(self.session.cursor());
         let count = self.session.len_results();
         let expanded = self.session.expanded();
-        let badge = div()
-            .id("actions")
-            .cursor_pointer()
-            .rounded_full()
-            .border_1()
-            .border_color(rgba(edge))
-            .h(px(23.))
-            .px(px(10.))
+        let status = div()
+            .id("weather-clock")
+            .flex_none()
             .flex()
             .items_center()
-            .justify_center()
-            .text_size(px(11.))
+            .rounded(px(8.))
+            .h(px(30.))
+            .px(px(6.))
+            .text_size(px(13.))
             .text_color(rgb(muted))
-            .child(if panel { "Esc" } else { "Ctrl K" })
-            .hover(|s| s.bg(rgba(hover)).text_color(rgb(ink)))
-            .on_click(cx.listener(move |this, _, w, cx| {
-                this.session.toggle_panel();
-                this.focus(w, cx);
-                this.sync(w, cx);
-            }));
-
+            .child(clock::status(dark, intro))
+            .tooltip(move |w, cx| {
+                gpui_component::tooltip::Tooltip::new(if count > 0 {
+                    "模拟天气 · 点击切换操作面板"
+                } else {
+                    "模拟天气 · 本地时间"
+                })
+                .build(w, cx)
+            })
+            .when(count > 0, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(rgba(hover)))
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.session.toggle_panel();
+                        this.focus(w, cx);
+                        this.sync(w, cx);
+                    }))
+            });
         let mut header = div()
             .flex()
             .flex_none()
@@ -142,7 +149,7 @@ impl Render for Launcher {
                     this.sync(w, cx);
                 }
             }))
-            .child(header.when(count > 0, |header| header.child(badge)));
+            .child(header.child(status));
         if !expanded {
             return shell;
         }
